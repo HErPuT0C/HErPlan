@@ -11,6 +11,9 @@ use crate::error::{Result, StorageError};
 
 pub const PROJECT_FILE: &str = "project.json";
 
+/// The description of the project for AI agents (1.0), written by HErPlan at the top of the folder.
+pub const AGENTS_FILE: &str = "AGENTS.md";
+
 /// The folder of the asset library: the user's own files, in folders of their own.
 pub(crate) const ASSETS_DIR: &str = "assets";
 
@@ -21,13 +24,15 @@ const WINDOWS_INVALID: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
 
 /// Checks a project-relative path and turns it into a native relative path.
 ///
-/// Accepts `/` and `\` as separators. The path must be `project.json` or lie in `data/`,
+/// Accepts `/` and `\` as separators. The path must be `project.json`, `AGENTS.md` or lie in `data/`,
 /// `documents/`, `assets/` or `.herplan/` (a bare root such as `assets` is accepted, for use as a
 /// destination folder).
 pub fn validate_rel_path(rel: &str) -> Result<PathBuf> {
     let segments = segments(rel).ok_or_else(|| StorageError::invalid_path(rel))?;
     let allowed = match segments.as_slice() {
-        [single] => *single == PROJECT_FILE || WRITABLE_ROOTS.contains(single),
+        [single] => {
+            *single == PROJECT_FILE || *single == AGENTS_FILE || WRITABLE_ROOTS.contains(single)
+        }
         [root, ..] => WRITABLE_ROOTS.contains(root),
         [] => false,
     };
@@ -73,7 +78,7 @@ fn is_root_folder(rel: &Path) -> bool {
     let mut components = rel.components();
     matches!(
         (components.next(), components.next()),
-        (Some(Component::Normal(name)), None) if name != PROJECT_FILE
+        (Some(Component::Normal(name)), None) if name != PROJECT_FILE && name != AGENTS_FILE
     )
 }
 
@@ -144,6 +149,7 @@ mod tests {
     fn accepts_project_paths() {
         let ok = [
             "project.json",
+            "AGENTS.md",
             "data/types.json",
             "data/entities/k3v9q0d2m7x1c8bz.json",
             "documents/Мир/Диздок.md",
@@ -202,6 +208,8 @@ mod tests {
             "project.json/x",
             "Project.json",
             "a.json",
+            "AGENTS.md/x",
+            "README.md",
         ];
         for path in bad {
             let err = validate_rel_path(path).expect_err(path);
@@ -218,6 +226,7 @@ mod tests {
             assert_eq!(err.code, ErrorCode::InvalidPath, "{root} as a file");
         }
         assert!(validate_file_path("project.json").is_ok());
+        assert!(validate_file_path("AGENTS.md").is_ok());
         assert!(validate_file_path("assets/a.png").is_ok());
     }
 

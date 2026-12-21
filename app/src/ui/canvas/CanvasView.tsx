@@ -15,6 +15,8 @@ import {
   Type,
   Ungroup,
 } from 'lucide-react';
+import { confirmDelete } from '../../state/deleteGuard';
+import { idsOfNodes } from '../../agents/mentions';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Camera } from '../../canvas/camera';
 import {
@@ -155,6 +157,11 @@ export function CanvasView({
             copy: (clip, data) => handlers.current?.ext?.hooks?.copy?.(clip, data),
             paste: (d, nodes, clip, ids) => handlers.current?.ext?.hooks?.paste?.(d, nodes, clip, ids),
           },
+          confirmDelete: (graph, nodes) =>
+            confirmDelete(project.store.getState(), idsOfNodes(project.store.getState(), graph, nodes), {
+              graph,
+              nodes,
+            }),
           onLink: (from, key, to) => handlers.current?.ext?.onLink?.(from, key, to),
           onSearchRequest: () => setSearching(true),
           label: (key) => t(STEP_LABELS[key]),

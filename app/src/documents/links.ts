@@ -4,6 +4,7 @@
 import type { ProjectData } from '../core/project/types';
 import type { LinkKind } from './markdown';
 import { listDocuments, type DocumentFile } from './model';
+import { resolveWiki, wikiTargetsIn } from './sections';
 
 export interface DocLink {
   kind: LinkKind;
@@ -45,7 +46,18 @@ export function documentsLinkingTo(
   kind: LinkKind,
   ref: string,
 ): { doc: DocumentFile; count: number }[] {
+  // Links of 1.0 (`[[id]]`, `[[Title#Section]]`, `[[graph/node]]`) count too.
+  const wiki = (body: string) =>
+    wikiTargetsIn(body).filter((target) => {
+      const to = resolveWiki(data, target);
+      return to.kind === 'doc'
+        ? kind === 'doc' && to.id === ref
+        : to.ref === ref && (to.kind === 'node') === (kind === 'node');
+    }).length;
   return listDocuments(data)
-    .map((doc) => ({ doc, count: linksIn(doc.body).filter((l) => l.kind === kind && l.ref === ref).length }))
+    .map((doc) => ({
+      doc,
+      count: linksIn(doc.body).filter((l) => l.kind === kind && l.ref === ref).length + wiki(doc.body),
+    }))
     .filter((x) => x.count > 0);
 }

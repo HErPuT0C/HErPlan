@@ -102,6 +102,8 @@ export interface CanvasCallbacks {
   onOpenNode?: (id: string) => boolean;
   /** Story graphs: chapter nodes own graphs, which must follow them through create, delete, copy and paste. */
   hooks?: GraphHooks;
+  /** Before nodes are deleted (1.0): true to go on, false or a promise of the owner's answer. */
+  confirmDelete?: (graph: string, nodes: ReadonlySet<string>) => boolean | Promise<boolean>;
   onSearchRequest: () => void;
   /**
    * A plot link pulled out of a handle in a card (an element with `data-link-from`, optionally
@@ -460,6 +462,17 @@ export class CanvasEngine {
   deleteSelection(): void {
     const s = this.selection.get();
     if (isEmptySelection(s)) return;
+    // 1.0: nodes whose ids the project's text mentions are deleted only when the owner agrees.
+    const asked = s.nodes.size ? this.callbacks.confirmDelete?.(this.graph.id, s.nodes) : true;
+    if (asked === false) return;
+    if (asked && asked !== true) {
+      void asked.then((ok) => ok && this.removeSelection(s));
+      return;
+    }
+    this.removeSelection(s);
+  }
+
+  private removeSelection(s: Selection): void {
     this.change('delete', (g, d) => {
       const removed = g.nodes.filter((n) => s.nodes.has(n.id));
       deleteItems(g, s);

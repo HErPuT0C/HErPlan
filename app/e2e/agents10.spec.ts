@@ -38,7 +38,11 @@ const AGENT_DOC = [
 // Written by another tool on Windows: CRLF, no front matter, no escapes.
 const WINDOWS_DOC = ['# Заметки', '', 'Строка с текстом.', '', '|x|y|', '|-|-|', '|1|2|', ''].join('\r\n');
 
-async function openWithDocs(page: Page) {
+async function openWithDocs(
+  page: Page,
+  tweak: (data: ReturnType<typeof sampleProject>) => void = () => undefined,
+  more: { path: string; text: string }[] = [],
+) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
@@ -57,10 +61,13 @@ async function openWithDocs(page: Page) {
   // Closed first, so that nothing the open project writes overwrites the files put in below.
   await page.getByRole('button', { name: 'Закрыть проект' }).click();
   await expect(page.getByRole('button', { name: 'Создать проект' })).toBeVisible();
-  const sample = allFiles(sampleProject()).filter((f) => f.path !== 'project.json');
+  const data = sampleProject();
+  tweak(data);
+  const sample = allFiles(data).filter((f) => f.path !== 'project.json');
   const extra = [
     { path: 'documents/Агент.md', text: AGENT_DOC },
     { path: 'documents/Заметки.md', text: WINDOWS_DOC },
+    ...more,
   ];
   await page.evaluate(
     (files) => {
@@ -149,9 +156,18 @@ test('an edit of one paragraph leaves the other blocks of the file byte for byte
   await page.keyboard.press('End');
   await page.keyboard.type(' Дописано rm_x_2 и [ок].');
   await page.keyboard.press('Control+S');
-  await expect
-    .poll(async () => (await projectFiles(page))['documents/Агент.md'])
-    .toBe(original.replace('~5 минут.', '~5 минут. Дописано rm_x_2 и [ок].'));
+  // Written for an edit: the heading gets its anchor (hidden in the editor) and the front matter says who
+  // edited it (1.0, 5.3, 5.4); everything else stays as it was.
+  await expect.poll(async () => (await projectFiles(page))['documents/Агент.md']).toContain('Дописано');
+  const anchor = /^# Комната rm_kel_1 \{#([0-9a-z]{6})\}$/m.exec((await projectFiles(page))['documents/Агент.md'])?.[1];
+  expect(anchor).toBeTruthy();
+  expect((await projectFiles(page))['documents/Агент.md']).toBe(
+    original
+      .replace('~5 минут.', '~5 минут. Дописано rm_x_2 и [ок].')
+      .replace('tags: [geo, rm_kel_1]\n', 'tags: [geo, rm_kel_1]\nupdated-by: owner\n')
+      .replace('# Комната rm_kel_1\n', `# Комната rm_kel_1 {#${anchor}}\n`),
+  );
+  await expect(page.getByLabel('Текст документа').getByRole('heading', { level: 1 })).toHaveText('Комната rm_kel_1');
 
   // The checklist: a box ticked in the editor is written as "- [x]", and nothing else moves.
   const now = (await projectFiles(page))['documents/Агент.md'];
@@ -249,8 +265,114 @@ test('a document changed here and outside at once: merged by blocks on request (
     .poll(async () => (await projectFiles(page))['documents/Агент.md'])
     .toBe(
       original
+        .replace('tags: [geo, rm_kel_1]\n', 'tags: [geo, rm_kel_1]\nupdated-by: owner\n')
         .replace('# Комната rm_kel_1', '# Комната rm_kel_1 (агент)')
         .replace('~5 минут.', '~5 минут. Моя правка.'),
     );
+  expect(errors).toEqual([]);
+});
+
+test('files for agents, the index, fields of a document, links to sections and what links here (1.0, 5.1–5.4)', async ({
+  page,
+}) => {
+  const linking = [
+    '---',
+    'herplan-id: d-plan',
+    '---',
+    '# План',
+    '',
+    'См. [[Комната kel#Комната rm_kel_1]] и [[d-agent]].',
+    '',
+  ].join('\n');
+  const { errors } = await openWithDocs(page, () => undefined, [{ path: 'documents/План.md', text: linking }]);
+  // Written when the project opened: AGENTS.md, FORMAT.md, the schemas and the index.
+  await expect.poll(async () => (await projectFiles(page))['.herplan/index.json'] ?? '').toContain('d-agent');
+  const files = await projectFiles(page);
+  expect(files['AGENTS.md']).toContain('.herplan/lock');
+  expect(files['.herplan/FORMAT.md']).toContain('shape-diamond');
+  expect(Object.keys(files).filter((p) => p.startsWith('.herplan/schema/'))).toHaveLength(5);
+  const index = JSON.parse(files['.herplan/index.json']);
+  expect(index.documents.find((d: { id: string }) => d.id === 'd-agent')).toMatchObject({
+    title: 'Комната kel',
+    path: 'documents/Агент.md',
+    tags: ['geo', 'rm_kel_1'],
+    headings: [{ level: 1, text: 'Комната rm_kel_1', anchor: null, line: 6 }],
+  });
+  // Opening wrote no content file: the documents are as they were.
+  expect(files['documents/План.md']).toBe(linking);
+
+  // A link by title shows the document and the section as they are called now; a click opens it.
+  await page.getByRole('button', { name: /Документы/ }).click();
+  const tree = page.getByRole('navigation', { name: 'Документы' });
+  await tree.getByRole('button', { name: /^План/ }).click();
+  const text = page.getByLabel('Текст документа');
+  await expect(text.locator('[data-wiki]').first()).toHaveText('Комната kel › Комната rm_kel_1');
+  await expect(text.locator('[data-wiki]').nth(1)).toHaveText('Комната kel');
+  await text.locator('[data-wiki]').first().click();
+  await expect(page.getByLabel('Название документа')).toHaveValue('Агент');
+  // What links here, by section.
+  const back = page.getByRole('region', { name: 'Ссылаются на этот документ' });
+  await expect(
+    back.getByRole('group', { name: 'Раздел «Комната rm_kel_1»' }).getByRole('button', { name: 'План' }),
+  ).toBeVisible();
+
+  // The status and the summary go into the front matter; an outdated document is dimmed in the list.
+  await page.getByLabel('Статус').selectOption({ label: 'Устарело' });
+  await page.getByLabel('Кратко о документе').fill('Комната келий');
+  await page.getByLabel('Кратко о документе').press('Enter');
+  await page.keyboard.press('Control+S');
+  await expect.poll(async () => (await projectFiles(page))['documents/Агент.md']).toContain('status: outdated');
+  const agent = (await projectFiles(page))['documents/Агент.md'];
+  expect(agent).toContain('summary: Комната келий');
+  expect(agent).toContain('updated-by: owner');
+  // Only the front matter changed: the body is as the agent wrote it.
+  const before = files['documents/Агент.md'];
+  expect(agent.slice(agent.indexOf('# Комната'))).toBe(before.slice(before.indexOf('# Комната')));
+  await expect(tree.getByRole('button', { name: /^Агент/ })).toHaveClass(/docs-item-outdated/);
+  await expect
+    .poll(
+      async () =>
+        JSON.parse((await projectFiles(page))['.herplan/index.json']).documents.find(
+          (d: { id: string }) => d.id === 'd-agent',
+        ).status,
+    )
+    .toBe('outdated');
+  expect(errors).toEqual([]);
+});
+
+test('deleting a line a condition mentions asks first and shows where (1.0, 5.5)', async ({ page }) => {
+  const { errors } = await openWithDocs(page, (data) => {
+    const g = data.graphs['g-ch1'] as unknown as { nodes: { id: string; options?: { condition: string }[] }[] };
+    g.nodes.find((n) => n.id === 'a-choice')!.options![0].condition = 'видел(l2)';
+  });
+  await page.getByRole('tab', { name: 'Дом' }).click();
+  await page.getByRole('button', { name: /Сценарий/ }).click();
+  const chapter = page.locator('.cnode', { hasText: 'Глава 1. Мельница' }).first();
+  await chapter.locator('.cnode-head').click();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.story-crumb-btn', { hasText: 'Глава 1. Мельница' })).toBeVisible();
+  await page.getByRole('application', { name: 'Холст' }).focus();
+  await page.keyboard.press('Control+f');
+  const search = page.getByRole('textbox', { name: 'Поиск по холсту (Ctrl+F)' });
+  await search.fill('Встреча');
+  await search.press('Enter');
+  await search.press('Escape');
+  await page.locator('.cnode', { hasText: 'Встреча' }).first().locator('.cnode-head').click();
+  await page.getByRole('button', { name: 'Открыть реплику 2 в окне' }).click();
+  const win = page.getByRole('dialog', { name: /^Реплика 2/ });
+  await win.getByRole('button', { name: 'Удалить реплику' }).click();
+  const warn = page.getByRole('dialog', { name: 'На это ссылаются' });
+  await expect(warn).toContainText('Вариант «Помочь с мешками»');
+  await expect(warn).toContainText('условие');
+  await expect(warn).toContainText('видел(l2)');
+  await warn.getByRole('button', { name: 'Отмена' }).click();
+  await expect(warn).toHaveCount(0);
+  await expect(win.getByRole('textbox', { name: 'Реплика 2', exact: true })).toHaveValue(
+    'Над дверью висит старое ружьё.',
+  );
+  // Deleted anyway when asked.
+  await win.getByRole('button', { name: 'Удалить реплику' }).click();
+  await warn.getByRole('button', { name: 'Удалить всё равно' }).click();
+  await expect(page.locator('.cnode', { hasText: 'Встреча' }).first()).not.toContainText('старое ружьё');
   expect(errors).toEqual([]);
 });

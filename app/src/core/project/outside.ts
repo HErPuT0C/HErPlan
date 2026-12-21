@@ -221,10 +221,20 @@ export function mergeDocument(path: string, base: string, mine: string, theirs: 
   };
   const [b, m, t] = [split(base), split(mine), split(theirs)];
   const norm = (s: string) => s.replace(/\s+$/, '');
-  const merged = merge3(blocksOf(b.body), blocksOf(m.body), blocksOf(t.body), (x, y) => norm(x) === norm(y));
+  const baseBlocks = blocksOf(b.body);
+  // Anchors HErPlan gave headings when the owner typed (1.0) are no edit of theirs: such a heading merges as
+  // the base one, and gets its anchor again with the next edit.
+  const baseText = new Set(baseBlocks.map(norm));
+  const mineBlocks = blocksOf(m.body).map((x) => {
+    const a = /^(#{1,6}[^\n]*?)[ \t]+\{#([A-Za-z0-9_-]+)\}[ \t]*(\n*)$/.exec(x);
+    return a && !b.body.includes(`{#${a[2]}}`) && baseText.has(norm(a[1])) ? a[1] + a[3] : x;
+  });
+  const merged = merge3(baseBlocks, mineBlocks, blocksOf(t.body), (x, y) => norm(x) === norm(y));
   const blocks = merged.items.map((x, i) => (i < merged.items.length - 1 && !/\n\n$/.test(x) ? `${norm(x)}\n\n` : x));
-  const head = m.head === b.head ? t.head : m.head;
-  return { text: head + blocks.join(''), conflicts: merged.conflicts };
+  // The front matter line by line: "updated-by" set here and a key added outside both stay.
+  const lines = (head: string) => head.split(/(?<=\n)/);
+  const head = merge3(lines(b.head), lines(m.head), lines(t.head), (x, y) => x === y);
+  return { text: head.items.join('') + blocks.join(''), conflicts: merged.conflicts + head.conflicts };
 }
 
 const sameJson = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);

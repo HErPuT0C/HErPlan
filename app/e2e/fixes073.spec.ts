@@ -48,7 +48,9 @@ async function drag(page: Page, from: Locator, to: () => Locator, tab?: string) 
     await expect(page.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
   }
   const b = (await to().boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+  // A long document is taller than the window: let go in its visible part.
+  const bottom = (page.viewportSize()?.height ?? 720) - 40;
+  await page.mouse.move(b.x + b.width / 2, Math.min(b.y + b.height / 2, (b.y + bottom) / 2), { steps: 8 });
   await page.mouse.up();
 }
 

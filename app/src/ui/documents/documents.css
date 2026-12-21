@@ -532,3 +532,80 @@
   border-radius: 50%;
   background: var(--warning, #e8a33d);
 }
+
+/* 1.0: fields of the front matter, sections and links to them (spec "ИИ-агенты" 5.3, 5.4). */
+.doc-props {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 820px;
+  padding: var(--space-1) var(--space-4) 0;
+  font-size: var(--fs-sm, 13px);
+}
+.doc-props .input {
+  height: 28px;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm, 13px);
+}
+.doc-props-status {
+  width: auto;
+}
+.doc-props-status[data-status='approved'] {
+  color: var(--success, #2f9e5b);
+}
+.doc-props-status[data-status='outdated'] {
+  color: var(--text-muted);
+}
+.doc-props-summary {
+  flex: 1 1 240px;
+  min-width: 160px;
+}
+.doc-props-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.doc-tag,
+.doc-props-by {
+  color: var(--text-muted);
+}
+.docs-status {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+}
+.docs-status-approved {
+  color: var(--success, #2f9e5b);
+  border-color: currentColor;
+}
+.docs-item-outdated .docs-item-name {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.doc-section-shown {
+  animation: doc-section-shown 1.6s ease-out;
+}
+@keyframes doc-section-shown {
+  from {
+    background: color-mix(in srgb, var(--accent, #3b74d1) 22%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+.doc-backlink-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.doc-backlink-title {
+  color: var(--text-muted);
+  font-size: var(--fs-sm, 13px);
+}

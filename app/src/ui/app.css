@@ -255,3 +255,24 @@ p {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   text-decoration: line-through;
 }
+
+/* 1.0: what mentions an object about to be deleted. */
+.mention-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.mention-row:last-child {
+  border-bottom: 0;
+}
+.mention-where {
+  flex: 1;
+  min-width: 0;
+}
+.mention-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

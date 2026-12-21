@@ -52,6 +52,7 @@ function benchProject(nodes: number): OpenProject {
     issues: [],
     lock: null,
     outside: null,
+    agents: null,
   };
 }
 

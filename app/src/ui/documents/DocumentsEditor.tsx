@@ -2,6 +2,7 @@
 // documents wait in the trash until it is emptied. Documents are Markdown files under documents/; the editor
 // writes them through the self-checking save (documents/markdown.ts).
 
+import { guardedDelete } from '../../state/deleteGuard';
 import {
   ChevronDown,
   ChevronRight,
@@ -48,6 +49,7 @@ import {
 import { formatDate, getLocale, t } from '../../i18n';
 import type { OpenProject } from '../../state/project';
 import { useOutsideMarks } from '../project/OutsideDialog';
+import { STATUS_NAMES, frontFields } from '../../documents/front';
 import { Button, EmptyState, IconButton, Menu, toast, type MenuEntry } from '../components';
 import { PromptDialog, type PromptRequest } from '../canvas/PromptDialog';
 import { usePointerDrag } from '../usePointerDrag';
@@ -172,10 +174,12 @@ export function DocumentsEditor({
         change(t('docs.step.folder'), (d) => moveFolder(d, folder, to));
       },
     });
-  const toTrash = (d: DocumentFile) => {
-    change(t('docs.step.trash'), (x) => trashDocument(x, d.id));
-    if (open === d.id) onDoc(null);
-  };
+  const toTrash = (d: DocumentFile) =>
+    // 1.0: a document other texts link to is deleted only when the owner agrees.
+    guardedDelete(store.getState(), [d.id], { documents: new Set([d.id]) }, () => {
+      change(t('docs.step.trash'), (x) => trashDocument(x, d.id));
+      if (open === d.id) onDoc(null);
+    });
   const removeFolder = (folder: string) => {
     const inside = live.filter((d) => d.path.startsWith(`${folder}/`)).length;
     if (inside && !window.confirm(t('docs.deleteFolderUsed', { count: inside }))) return;
@@ -275,29 +279,38 @@ export function DocumentsEditor({
   const matches = (d: DocumentFile) => !q || searchKey(docName(d.path)).includes(q) || searchKey(d.body).includes(q);
   const found = q ? live.filter(matches) : null;
 
-  const docRow = (d: DocumentFile, depth: number) => (
-    <button
-      key={d.id}
-      type="button"
-      className="schema-item docs-item"
-      aria-current={open === d.id ? 'true' : undefined}
-      data-doc={d.id}
-      style={{ paddingLeft: 8 + depth * 16 }}
-      title={d.path}
-      {...(readOnly ? {} : moving.handle(d.id))}
-      onClick={() => onDoc(d.id)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        docMenu(d, e.clientX, e.clientY);
-      }}
-    >
-      <FileText size={14} aria-hidden="true" />
-      <span className="docs-item-name">{docName(d.path)}</span>
-      {marks[documentFilePath(d)] && (
-        <span className="outside-mark" role="img" title={t('outside.mark')} aria-label={t('outside.mark')} />
-      )}
-    </button>
-  );
+  const docRow = (d: DocumentFile, depth: number) => {
+    const fields = frontFields(d.front);
+    return (
+      <button
+        key={d.id}
+        type="button"
+        className={['schema-item docs-item', fields.status === 'outdated' && 'docs-item-outdated']
+          .filter(Boolean)
+          .join(' ')}
+        aria-current={open === d.id ? 'true' : undefined}
+        data-doc={d.id}
+        data-status={fields.status ?? undefined}
+        style={{ paddingLeft: 8 + depth * 16 }}
+        title={fields.summary ? `${d.path}\n${fields.summary}` : d.path}
+        {...(readOnly ? {} : moving.handle(d.id))}
+        onClick={() => onDoc(d.id)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          docMenu(d, e.clientX, e.clientY);
+        }}
+      >
+        <FileText size={14} aria-hidden="true" />
+        <span className="docs-item-name">{docName(d.path)}</span>
+        {fields.status && fields.status !== 'draft' && (
+          <span className={`docs-status docs-status-${fields.status}`}>{t(STATUS_NAMES[fields.status])}</span>
+        )}
+        {marks[documentFilePath(d)] && (
+          <span className="outside-mark" role="img" title={t('outside.mark')} aria-label={t('outside.mark')} />
+        )}
+      </button>
+    );
+  };
 
   const tree = (parent: string, depth: number): React.ReactNode[] => {
     const subfolders = folders.filter((f) => docFolder(f) === parent);

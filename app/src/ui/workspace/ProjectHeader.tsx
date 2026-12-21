@@ -19,6 +19,7 @@ import { IconButton, toast, useContextMenu } from '../components';
 import { errorText } from '../errors';
 import { Cover } from '../project/Cover';
 import { OutsideButton } from '../project/OutsideDialog';
+import { DeleteWarning } from '../agents/DeleteWarning';
 import { IMAGE_FILTERS } from '../start/filters';
 import { SaveStatus } from './SaveStatus';
 
@@ -113,6 +114,7 @@ export function ProjectHeader({ project, onSearch, onHistory, onExport, onSettin
           onClick={() => store.redo()}
         />
         <OutsideButton project={project} />
+        <DeleteWarning />
         <span className="toolbar-sep" />
         <IconButton label={t('search.open')} icon={<Search size={18} />} onClick={onSearch} data-tour="search" />
         <IconButton

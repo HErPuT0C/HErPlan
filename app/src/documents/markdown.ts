@@ -40,6 +40,8 @@ export interface EmbedLookup {
   fieldText(entity: string, field: string): string | null;
   /** A tooltip of a link: where a click on it leads. */
   linkHint?(kind: LinkKind, ref: string, place: string): string;
+  /** What a link `[[…]]` of 1.0 shows ("Диздок › Статус переноса"); null when it leads nowhere. */
+  wikiLabel?(target: string): string | null;
 }
 
 let lookup: EmbedLookup = { linkLabel: () => null, fieldText: () => null };
@@ -227,6 +229,9 @@ const TextFontMark = Mark.create({
 
 // ---------- embeds: links to objects and live fields ----------
 
+/** Inline nodes that write their own marks around themselves. */
+const EMBEDS = new Set(['objectLink', 'wikiLink', 'liveField']);
+
 const MARK_SYNTAX: Record<string, [string, string, string, string]> = {
   bold: ['**', '**', '<strong>', '</strong>'],
   italic: ['*', '*', '<em>', '</em>'],
@@ -386,6 +391,92 @@ export const LiveField = Node.create({
     return withMarks(
       node,
       htmlMarks ? `<span data-field="${attr(`${entity}.${field}`)}"></span>` : `{{ent:${entity}.${field}}}`,
+    );
+  },
+});
+
+// ---------- links of 1.0: [[id]], [[id#anchor]], [[Title#Section]], [[graph/node]] ----------
+
+/** `[[…]]` without a kind: what agents and Obsidian write. The kinds of 0.5 (`[[doc:…]]`) are ObjectLink's. */
+const WIKI_RE = /^\[\[(?!(?:ent|node|doc|asset):)([^[\]|\n\\]+?)(?:\\?\|([^[\]\n]*?))?\]\]/;
+
+/**
+ * A link to a document, a section of it or a story node, kept in the file exactly as written: `[[<id>]]`,
+ * `[[<id>#<anchor>]]`, `[[Title#Section]]`, `[[<graph>/<node>]]`, with an optional `|label`. The editor shows
+ * what it leads to now (spec "ИИ-агенты" 5.4).
+ */
+export const WikiLink = Node.create({
+  name: 'wikiLink',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { target: { default: '' }, label: { default: '' } };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-wiki]',
+        getAttrs: (el) => ({
+          target: (el as HTMLElement).dataset.wiki ?? '',
+          label: (el as HTMLElement).dataset.label ?? '',
+        }),
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const { target, label } = node.attrs as { target: string; label: string };
+    return [
+      'span',
+      { 'data-wiki': target, ...(label ? { 'data-label': label } : {}), class: 'doc-embed doc-link' },
+      label || lookup.wikiLabel?.(target) || target,
+    ];
+  },
+  addNodeView() {
+    return ({ node }: { node: { attrs: Record<string, string>; type: { name: string } } }) => {
+      let attrs = node.attrs;
+      const dom = document.createElement('span');
+      dom.className = 'doc-embed doc-link doc-wiki';
+      const draw = () => {
+        const found = lookup.wikiLabel?.(attrs.target) ?? null;
+        dom.dataset.wiki = attrs.target;
+        dom.textContent = attrs.label || found || attrs.target;
+        dom.classList.toggle('doc-embed-missing', found === null);
+        dom.title = `[[${attrs.target}]]`;
+      };
+      draw();
+      const stop = onEmbedLookup(draw);
+      return {
+        dom,
+        update: (next: { attrs: Record<string, string>; type: { name: string } }) => {
+          if (next.type.name !== node.type.name) return false;
+          attrs = next.attrs;
+          draw();
+          return true;
+        },
+        destroy: stop,
+      };
+    };
+  },
+  markdownTokenizer: {
+    name: 'wikiLink',
+    level: 'inline',
+    start: (src: string) => src.indexOf('[['),
+    tokenize(src: string) {
+      const m = WIKI_RE.exec(src);
+      if (!m || !m[1].trim()) return undefined;
+      return { type: 'wikiLink', raw: m[0], target: m[1], label: m[2] ?? '' } as MarkdownToken;
+    },
+  },
+  parseMarkdown: (token, h) => h.createNode('wikiLink', { target: token.target, label: token.label ?? '' }),
+  renderMarkdown: (node) => {
+    const { target, label } = (node.attrs ?? {}) as { target: string; label: string };
+    return withMarks(
+      node,
+      htmlMarks
+        ? `<span data-wiki="${attr(target)}"${label ? ` data-label="${attr(label)}"` : ''}>${attr(label || target)}</span>`
+        : `[[${target}${label ? `|${label}` : ''}]]`,
     );
   },
 });
@@ -556,11 +647,52 @@ const KeptParagraph = Paragraph.extend({
     node.content?.length ? h.renderChildren(node.content) : IN_TABLES.has(String(ctx.parentType)) ? '' : '&#160;',
 });
 
-/** An empty heading is "##" alone (the stock writer leaves it out, and the blocks after it shift). */
+/** `{#k3f9qz}` at the end of a heading: its anchor, which stays when the heading is renamed or renumbered (1.0). */
+const ANCHOR_RE = /[ \t]*\{#([A-Za-z0-9_-]+)\}[ \t]*$/;
+
+/** The anchor at the end of a heading's line and the line without it. */
+export function headingAnchor(text: string): { text: string; anchor: string | null } {
+  const m = ANCHOR_RE.exec(text);
+  return m ? { text: text.slice(0, m.index), anchor: m[1] } : { text, anchor: null };
+}
+
+/** Takes `{#…}` off the last piece of text of a heading read from Markdown. */
+function withoutAnchor(tokens: MarkdownToken[]): { tokens: MarkdownToken[]; anchor: string | null } {
+  const last = tokens.at(-1);
+  if (!last || last.type !== 'text' || typeof last.text !== 'string') return { tokens, anchor: null };
+  const { text, anchor } = headingAnchor(last.text);
+  if (!anchor) return { tokens, anchor: null };
+  const rest = tokens.slice(0, -1);
+  const raw = typeof last.raw === 'string' ? headingAnchor(last.raw).text : text;
+  return { tokens: text ? [...rest, { ...last, text, raw }] : rest, anchor };
+}
+
+/**
+ * An empty heading is "##" alone (the stock writer leaves it out, and the blocks after it shift). Since 1.0 a
+ * heading has an anchor, written `## Title {#k3f9qz}` and hidden in the editor; text that would read as one is
+ * escaped.
+ */
 const KeptHeading = Heading.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      anchor: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-anchor'),
+        renderHTML: (attrs) => (attrs.anchor ? { 'data-anchor': attrs.anchor } : {}),
+      },
+    };
+  },
+  parseMarkdown: (token, h) => {
+    const { tokens, anchor } = withoutAnchor((token.tokens ?? []) as MarkdownToken[]);
+    return h.createNode('heading', { level: token.depth || 1, anchor }, h.parseInline(tokens));
+  },
   renderMarkdown: (node, h) => {
     const hashes = '#'.repeat(Number(node.attrs?.level) || 1);
-    return node.content?.length ? `${hashes} ${h.renderChildren(node.content)}` : hashes;
+    const anchor = typeof node.attrs?.anchor === 'string' && node.attrs.anchor ? ` {#${node.attrs.anchor}}` : '';
+    let text = node.content?.length ? h.renderChildren(node.content) : '';
+    if (!anchor && ANCHOR_RE.test(text)) text = text.replace(/\{#([A-Za-z0-9_-]+)\}([ \t]*)$/, '\\{#$1}$2');
+    return text ? `${hashes} ${text}${anchor}` : anchor ? `${hashes}${anchor}` : hashes;
   },
 });
 
@@ -626,6 +758,7 @@ export function documentExtensions(extra: AnyExtension[] = []): AnyExtension[] {
     ProjectImage.configure({ inline: false, allowBase64: false }),
     PageBreak,
     ObjectLink,
+    WikiLink,
     LiveField,
     Markdown,
     ...extra,
@@ -642,9 +775,7 @@ function marksOnEmbeds(m: MarkdownManager): MarkdownManager {
   const original = target.applyMarkToContent.bind(m);
   target.applyMarkToContent = (markType, content, attrs) => {
     const mark = attrs ? { type: markType, attrs } : { type: markType };
-    const marked = content.map((n) =>
-      n.type === 'objectLink' || n.type === 'liveField' ? { ...n, marks: [...(n.marks ?? []), mark] } : n,
-    );
+    const marked = content.map((n) => (EMBEDS.has(String(n.type)) ? { ...n, marks: [...(n.marks ?? []), mark] } : n));
     return original(markType, marked, attrs);
   };
   return m;
@@ -757,7 +888,7 @@ function safeInline(m: MarkdownManager): MarkdownManager {
   };
   const original = target.renderNodesWithMarkBoundaries.bind(m);
   target.renderNodesWithMarkBoundaries = (nodes, parent, separator, level) =>
-    htmlMarks && nodes.some((n) => n.type === 'text' || n.type === 'objectLink' || n.type === 'liveField')
+    htmlMarks && nodes.some((n) => n.type === 'text' || EMBEDS.has(String(n.type)))
       ? inlineHtml(nodes, (n) => target.renderNodeToMarkdown.call(m, n))
       : original(nodes, parent, separator, level);
   return m;
@@ -769,7 +900,7 @@ function markdown(): MarkdownManager {
 }
 
 /** Nodes of a line, as opposed to blocks: they live in a paragraph or a heading. */
-const INLINE = new Set(['text', 'objectLink', 'liveField', 'hardBreak']);
+const INLINE = new Set(['text', 'objectLink', 'wikiLink', 'liveField', 'hardBreak']);
 
 /**
  * In a list item whose lines are not apart (a "tight" list), the reader gives the lines after a heading as bare
@@ -847,7 +978,7 @@ function normalize(node: JSONContent): JSONContent {
   // Labels of links are rewritten from the project on every save; they do not make a difference.
   if (node.type === 'objectLink' && out.attrs) delete out.attrs.label;
   // Inline code around a link or a value means nothing and Markdown cannot write it.
-  if ((node.type === 'objectLink' || node.type === 'liveField') && out.marks) {
+  if (EMBEDS.has(String(node.type)) && out.marks) {
     out.marks = out.marks.filter((m) => m.type !== 'code');
     if (!out.marks.length) delete out.marks;
   }

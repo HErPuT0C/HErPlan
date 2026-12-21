@@ -9,6 +9,8 @@ import { cardFields, findTag, typesFile } from '../world/schema';
 import { coerceValue, valueText } from '../world/values';
 import type { LinkKind } from './markdown';
 import { asDocument, docName } from './model';
+import { docTitle, resolveWiki } from './sections';
+import { graphTitle } from '../story/flow';
 
 export function linkLabel(data: ProjectData, kind: LinkKind, ref: string): string | null {
   if (kind === 'ent') {
@@ -24,6 +26,21 @@ export function linkLabel(data: ProjectData, kind: LinkKind, ref: string): strin
   const [graph, node] = ref.split('/');
   const n = graphOf(data, graph)?.nodes.find((x) => x.id === node);
   return n ? asStory(n).title || t('story.untitled') : null;
+}
+
+/** What a link `[[…]]` of 1.0 shows: "Документ › Раздел", a node's title, a card's name; null: leads nowhere. */
+export function wikiLabel(data: ProjectData, target: string): string | null {
+  const to = resolveWiki(data, target);
+  if (to.kind === 'doc') {
+    const doc = asDocument(data.documents[to.id]);
+    if (!doc) return null;
+    if (to.anchor === null) return docTitle(doc);
+    return to.section ? `${docTitle(doc)} › ${to.section.text || '#'}` : null;
+  }
+  if (to.kind === 'node') return linkLabel(data, 'node', to.ref);
+  if (data.entities[to.ref]) return linkLabel(data, 'ent', to.ref);
+  if (data.graphs[to.ref]) return graphTitle(data, to.ref) || t('story.untitled');
+  return null;
 }
 
 export function fieldText(data: ProjectData, entity: string, field: string): string | null {

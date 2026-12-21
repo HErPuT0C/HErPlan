@@ -12,7 +12,8 @@ export default defineConfig(({ mode }) => ({
   define: { __APP_VERSION__: JSON.stringify(version), __APP_BUILD__: JSON.stringify(build) },
   base: './',
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // The format of docs/format goes into the projects' .herplan/FORMAT.md (1.0), so the dev server reads above app/.
+  server: { port: 1420, strictPort: true, fs: { allow: ['..'] } },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true },
   test: {
     environment: 'jsdom',

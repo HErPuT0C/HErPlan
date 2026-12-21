@@ -2,6 +2,7 @@
 // from this side, the variables it owns, and where it is used. Every change is saved at once and can be
 // undone; there are no Save or Cancel buttons.
 
+import { guardedDelete } from '../../state/deleteGuard';
 import {
   ArrowRight,
   Copy,
@@ -192,9 +193,16 @@ export function EntityPanel({
 
   const remove = () => {
     const uses = entityUses(store.getState(), entity.id).length;
-    if (uses && !window.confirm(t('world.deleteUsed', { name: entity.name, count: uses }))) return;
-    store.dispatch(t('world.step.delete'), (d) => deleteEntity(d, entity.id));
-    onClose();
+    const go = () => {
+      store.dispatch(t('world.step.delete'), (d) => deleteEntity(d, entity.id));
+      onClose();
+    };
+    if (uses) {
+      if (window.confirm(t('world.deleteUsed', { name: entity.name, count: uses }))) go();
+      return;
+    }
+    // 1.0: its id written in conditions, effects and texts asks too.
+    guardedDelete(store.getState(), [entity.id], { entities: new Set([entity.id]) }, go);
   };
   const shows = (section: CardSection) => cardShows(schema, entity, section);
   const change = (label: string, recipe: (d: ProjectData) => void) => !readOnly && store.dispatch(label, recipe);

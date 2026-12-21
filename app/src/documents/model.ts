@@ -4,6 +4,7 @@
 // (hidden in Obsidian) until the trash is emptied; empty folders are kept in data/documents.json.
 
 import { newId } from '../core/ids';
+import { OWNER, withFront } from './front';
 import type { JsonObject, ProjectData } from '../core/project/types';
 
 export const DOCUMENTS_DIR = 'documents';
@@ -182,6 +183,30 @@ export function moveDocument(d: ProjectData, id: string, folder: string): void {
 export function setBody(d: ProjectData, id: string, body: string): void {
   const doc = d.documents[id];
   if (doc) doc.body = body;
+}
+
+/** The text typed in HErPlan (1.0): the front matter says the owner edited it last (spec "ИИ-агенты" 5.3). */
+export function editBody(d: ProjectData, id: string, body: string): void {
+  const doc = d.documents[id];
+  if (!doc) return;
+  doc.body = body;
+  setFront(d, id, 'updated-by', OWNER);
+}
+
+/** Sets a key of the front matter (null removes it); the other lines stay as they were. */
+export function setFront(d: ProjectData, id: string, key: string, value: string | null): void {
+  const doc = asDocument(d.documents[id]);
+  if (!doc) return;
+  const next = withFront(doc.front, key, value);
+  if (next.join('\n') !== doc.front.join('\n')) d.documents[id].front = next;
+}
+
+/** A new anchor for a heading: six letters and digits, not taken in the document. */
+export function newAnchor(taken: ReadonlySet<string>): string {
+  for (;;) {
+    const a = newId().slice(0, 6);
+    if (!taken.has(a) && /[a-z]/.test(a)) return a;
+  }
 }
 
 export function trashDocument(d: ProjectData, id: string, now = new Date()): void {

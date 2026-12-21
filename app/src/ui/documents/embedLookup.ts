@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react';
 import type { ProjectData } from '../../core/project/types';
-import { fieldText, linkLabel } from '../../documents/lookups';
+import { fieldText, linkLabel, wikiLabel } from '../../documents/lookups';
 import { setAssetResolver, setEmbedLookup } from '../../documents/markdown';
 import { linkTarget } from '../../documents/places';
 import { t } from '../../i18n';
@@ -40,6 +40,7 @@ export function useEmbedLookup(project: OpenProject): void {
       setEmbedLookup({
         linkLabel: (kind, ref) => linkLabel(store.getState(), kind, ref),
         fieldText: (entity, field) => fieldText(store.getState(), entity, field),
+        wikiLabel: (target) => wikiLabel(store.getState(), target),
         linkHint: (kind, ref, place) => {
           const data = store.getState();
           return t('docs.link.hint', { where: placeLabel(data, linkTarget(data, kind, ref, place)) });

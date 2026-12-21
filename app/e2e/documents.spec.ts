@@ -95,7 +95,8 @@ test('a document: typed with formatting, a link to a card that follows its name,
   await page.keyboard.press('Control+S');
   await expect.poll(() => fileText(page, '/documents/Диздок.md')).toContain('[[ent:ent-mira|Мира]] пришла **рано**');
   const file = (await fileText(page, '/documents/Диздок.md'))!;
-  expect(file).toMatch(/^---\nherplan-id: \S+\n---\n# Мельница\n/);
+  // 1.0: who edited it last, and the heading's anchor (hidden in the editor).
+  expect(file).toMatch(/^---\nherplan-id: \S+\nupdated-by: owner\n---\n# Мельница \{#[0-9a-z]{6}\}\n/);
 
   // The card renamed in the database: the document shows the new name, and the file follows on the next save.
   await page.getByRole('tab', { name: 'Дом' }).click();

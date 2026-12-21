@@ -50,7 +50,11 @@ export function openMap(node: string | null = null): void {
 /** "Open this document" from anywhere (a link in another document, the project map): the documents tab shows it. */
 export const documentRequest = atom<{ id: string; at: number } | null>(null);
 
-export function openDocument(id: string): void {
+/** A section to show once its document is open (1.0: links `[[id#anchor]]`). */
+export const sectionRequest = atom<{ id: string; anchor: string; at: number } | null>(null);
+
+export function openDocument(id: string, anchor: string | null = null): void {
+  sectionRequest.set(anchor ? { id, anchor, at: performance.now() } : null);
   documentRequest.set({ id, at: performance.now() });
 }
 

@@ -19,6 +19,7 @@ import { platform, isPlatformError, type PlatformError, type ProjectSnapshot } f
 import { settings, updateSettings, withRecent } from './settings';
 import { ProjectLock } from './lock';
 import { OutsideChanges } from './outside';
+import { AgentFiles } from './agentFiles';
 
 export interface OpenProject {
   dir: string;
@@ -32,6 +33,8 @@ export interface OpenProject {
   lock: ProjectLock | null;
   /** Changes made to the files from outside (1.0); null when read-only. */
   outside: OutsideChanges | null;
+  /** AGENTS.md, .herplan/FORMAT.md, the schemas and .herplan/index.json (1.0); null when read-only. */
+  agents: AgentFiles | null;
 }
 
 export type OpenFailure =
@@ -120,6 +123,8 @@ export async function openProject(dir: string): Promise<OpenResult> {
   const lock = saver && new ProjectLock(dir, saver);
   const outside = saver && new OutsideChanges(dir, store, saver, lock);
   void outside?.start().catch((e) => console.error('the folder is not watched', e));
+  const agents = saver && new AgentFiles(dir, store, outside);
+  void agents?.start().catch((e) => console.error('the files for agents were not written', e));
   const project: OpenProject = {
     dir,
     store,
@@ -129,6 +134,7 @@ export async function openProject(dir: string): Promise<OpenResult> {
     issues: result.issues,
     lock,
     outside,
+    agents,
   };
   rememberRecent(project);
   currentProject.set(project);
@@ -215,8 +221,10 @@ export async function closeProject({ discard = false } = {}): Promise<void> {
   const project = currentProject.get();
   if (!project) return;
   project.outside?.stop();
-  if (!discard) {
+  if (discard) await project.agents?.stop(false);
+  else {
     await project.saver?.flush();
+    await project.agents?.stop().catch((e) => console.error('the index was not written', e));
     await project.backups?.backupIfChanged().catch((e) => console.error('closing backup failed', e));
   }
   project.backups?.dispose();

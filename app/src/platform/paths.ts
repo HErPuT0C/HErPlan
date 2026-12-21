@@ -8,7 +8,8 @@ const INVALID_CHARS = /[<>:"|?*\u0000-\u001f]/;
 /** Normalizes a path inside a project to forward slashes, or returns null if it is not allowed. */
 export function normalizeProjectPath(path: string): string | null {
   const segments = path.replace(/\\/g, '/').split('/');
-  if (segments.length === 1 && segments[0] === 'project.json') return 'project.json';
+  // 1.0: AGENTS.md, the description of the project for AI agents, lies next to project.json.
+  if (segments.length === 1 && (segments[0] === 'project.json' || segments[0] === 'AGENTS.md')) return segments[0];
   if (segments.length < 2 || !ROOTS.has(segments[0])) return null;
   for (const segment of segments) {
     if (!segment || segment === '.' || segment === '..') return null;

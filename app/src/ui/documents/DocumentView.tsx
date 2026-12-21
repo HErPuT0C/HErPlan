@@ -36,7 +36,7 @@ import {
   FileType,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useStore } from '../../core/useStore';
+import { useAtom, useStore } from '../../core/useStore';
 import {
   documentExtensions,
   parseMarkdown,
@@ -47,7 +47,18 @@ import {
   type LinkKind,
 } from '../../documents/markdown';
 import { documentsLinkingTo } from '../../documents/links';
-import { asDocument, docName, listDocuments, renameDocument, setBody } from '../../documents/model';
+import { linksToDocument, sectionKey } from '../../documents/sections';
+import { DOC_STATUSES, OWNER, STATUS_NAMES, frontFields } from '../../documents/front';
+import {
+  asDocument,
+  docName,
+  editBody,
+  listDocuments,
+  newAnchor,
+  renameDocument,
+  setFront,
+  type DocumentFile,
+} from '../../documents/model';
 import { writeKeeping } from '../../documents/keep';
 import { searchKey } from '../../canvas/ops';
 import { graphTitle } from '../../story/flow';
@@ -57,7 +68,7 @@ import { typesFile } from '../../world/schema';
 import { typeName } from '../world/typeNames';
 import { mentionExtension, type MentionItem } from './mention';
 import { getLocale, t, type MessageKey } from '../../i18n';
-import { openDocument, openTask } from '../../state/navigation';
+import { openDocument, openTask, sectionRequest } from '../../state/navigation';
 import { tasksLinkingTo } from '../../tasks/model';
 import { onFlushEdits } from '../../state/pendingEdits';
 import type { OpenProject } from '../../state/project';
@@ -81,7 +92,7 @@ setImageDrawer({
 });
 import { useAssetDropTarget } from '../assetDrag';
 import { exportDocx, exportPdf } from './exportDocs';
-import { openLink, placeLabel } from './places';
+import { openLink, openWiki, placeLabel } from './places';
 import { linkTarget, placeKey, placesOf } from '../../documents/places';
 import { platform } from '../../platform';
 import { InsertPicker } from './InsertPicker';
@@ -112,12 +123,14 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     // 1.0: blocks that were not edited stay in the file as they were written (by an agent, by hand).
-    const out = writeKeeping(editor.getJSON(), written.current);
-    if (!out.exact) console.warn('document written with a difference on reading back', id);
+    let out = writeKeeping(editor.getJSON(), written.current);
     if (out.text === written.current) return;
+    // Headings get anchors when the document is written for an edit, never just for being opened.
+    if (giveAnchors(editor)) out = writeKeeping(editor.getJSON(), written.current);
+    if (!out.exact) console.warn('document written with a difference on reading back', id);
     written.current = out.text;
     // Typing has its own undo in the editor; the project's undo steps keep the latest text (store.refreshHistory).
-    store.dispatch(t('docs.step.edit'), (d) => setBody(d, id, out.text), { history: false });
+    store.dispatch(t('docs.step.edit'), (d) => editBody(d, id, out.text), { history: false });
     store.refreshHistory(['documents', id, 'body']);
   };
 
@@ -261,6 +274,13 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
         // owner expected; Ctrl+click still works). A web link is text to edit: Ctrl+click opens it.
         click: (_view, e) => {
           const target = e.target as HTMLElement;
+          const wiki = target.closest<HTMLElement>('[data-wiki]');
+          if (wiki) {
+            if (!openWiki(store.getState(), wiki.dataset.wiki ?? ''))
+              toast({ kind: 'error', text: t('docs.link.nowhere') });
+            e.preventDefault();
+            return true;
+          }
           const el = target.closest<HTMLElement>('[data-link]');
           if (el) {
             const [kind, ...rest] = (el.dataset.link ?? '').split(':');
@@ -324,6 +344,23 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
     [editor],
   );
 
+  // A link to a section of this document (1.0): its heading comes into view.
+  const wantedSection = useAtom(sectionRequest);
+  useEffect(() => {
+    if (!editor || !wantedSection || wantedSection.id !== id) return;
+    const wanted = wantedSection.anchor;
+    const headings = [...editor.view.dom.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+    const heading =
+      headings.find((h) => h.dataset.anchor === wanted) ??
+      headings.find((h) => sectionKey(h.textContent ?? '') === sectionKey(wanted));
+    if (heading) {
+      heading.scrollIntoView({ block: 'start' });
+      heading.classList.add('doc-section-shown');
+      setTimeout(() => heading.classList.remove('doc-section-shown'), 1600);
+    }
+    sectionRequest.set(null);
+  }, [editor, wantedSection, id]);
+
   // The file changed from elsewhere (undo of a step that replaced the document): show the new text.
   useEffect(() => {
     if (!editor || !doc || doc.body === written.current) return;
@@ -354,6 +391,7 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
           onClick={() => void exportDocx(project, id)}
         />
       </header>
+      <DocProps project={project} doc={doc} />
       {editor && !readOnly && <Toolbar project={project} editor={editor} doc={id} />}
       <div
         ref={scroll}
@@ -379,6 +417,27 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
       )}
     </div>
   );
+}
+
+/** Every heading without an anchor gets one (1.0, spec "ИИ-агенты" 5.4); false when all had one. */
+function giveAnchors(editor: Editor): boolean {
+  const taken = new Set<string>();
+  const bare: number[] = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'heading') return true;
+    if (node.attrs.anchor) taken.add(String(node.attrs.anchor));
+    else bare.push(pos);
+    return false;
+  });
+  if (!bare.length) return false;
+  const tr = editor.state.tr;
+  for (const pos of bare) {
+    const anchor = newAnchor(taken);
+    taken.add(anchor);
+    tr.setNodeAttribute(pos, 'anchor', anchor);
+  }
+  editor.view.dispatch(tr.setMeta('addToHistory', false).setMeta('preventUpdate', true));
+  return true;
 }
 
 /** The menu of a link to a project object: open it, choose which of the object's places it leads to, remove it. */
@@ -715,13 +774,91 @@ function Toolbar({ project, editor, doc }: { project: OpenProject; editor: Edito
   );
 }
 
+/** Fields of the front matter (1.0, spec "ИИ-агенты" 5.3): status and summary to edit, tags and the last editor. */
+function DocProps({ project, doc }: { project: OpenProject; doc: DocumentFile }) {
+  const { store, readOnly } = project;
+  const fields = frontFields(doc.front);
+  const [summary, setSummary] = useState(fields.summary ?? '');
+  const [shown, setShown] = useState(fields.summary);
+  if (shown !== fields.summary) {
+    setShown(fields.summary);
+    setSummary(fields.summary ?? '');
+  }
+  const set = (key: string, value: string | null) =>
+    store.dispatch(t('docs.step.props'), (d) => {
+      setFront(d, doc.id, key, value);
+      setFront(d, doc.id, 'updated-by', OWNER);
+    });
+  return (
+    <div className="doc-props">
+      <select
+        className="input doc-props-status"
+        aria-label={t('docs.status')}
+        value={fields.status ?? ''}
+        disabled={readOnly}
+        data-status={fields.status ?? ''}
+        onChange={(e) => set('status', e.target.value || null)}
+      >
+        <option value="">{t('docs.status.none')}</option>
+        {DOC_STATUSES.map((s) => (
+          <option key={s} value={s}>
+            {t(STATUS_NAMES[s])}
+          </option>
+        ))}
+      </select>
+      <input
+        className="input doc-props-summary"
+        aria-label={t('docs.summary')}
+        placeholder={t('docs.summary.placeholder')}
+        value={summary}
+        readOnly={readOnly}
+        onChange={(e) => setSummary(e.target.value)}
+        onBlur={() => {
+          const next = summary.trim() || null;
+          if (next !== fields.summary) set('summary', next);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+      />
+      {fields.tags.length > 0 && (
+        <span className="doc-props-tags" aria-label={t('docs.tags')}>
+          {fields.tags.map((tag) => (
+            <span key={tag} className="doc-tag">
+              #{tag}
+            </span>
+          ))}
+        </span>
+      )}
+      {fields.updatedBy && fields.updatedBy !== OWNER && (
+        <span className="doc-props-by">{t('docs.updatedBy', { name: fields.updatedBy })}</span>
+      )}
+    </div>
+  );
+}
+
 /** Documents and tasks that link to this one (F5-04, F6-04). */
 function Backlinks({ project, id }: { project: OpenProject; id: string }) {
   const documents = useStore(project.store, (s) => s.documents);
   const boards = useStore(project.store, (s) => s.boards);
-  const from = useMemo(() => documentsLinkingTo({ documents }, 'doc', id), [documents, id]);
+  const from = useMemo(
+    () => documentsLinkingTo({ documents }, 'doc', id).filter(({ doc }) => doc.id !== id),
+    [documents, id],
+  );
+  // 1.0: links to sections, by section (spec "ИИ-агенты" 5.4).
+  const sections = useMemo(() => {
+    const by = new Map<string, { title: string; from: DocumentFile[] }>();
+    for (const link of linksToDocument({ documents }, id)) {
+      if (!link.section) continue;
+      const key = link.section.anchor ?? link.section.text;
+      const entry = by.get(key) ?? { title: link.section.text, from: [] };
+      entry.from.push(link.from);
+      by.set(key, entry);
+    }
+    return [...by.values()];
+  }, [documents, id]);
   const tasks = useMemo(() => tasksLinkingTo({ boards }, 'document', id), [boards, id]);
-  if (!from.length && !tasks.length) return null;
+  if (!from.length && !tasks.length && !sections.length) return null;
   return (
     <section className="doc-backlinks doc-page" aria-label={t('docs.backlinks')}>
       <h3 className="insp-heading">{t('docs.backlinks')}</h3>
@@ -729,6 +866,26 @@ function Backlinks({ project, id }: { project: OpenProject; id: string }) {
         <button key={doc.id} type="button" className="entity-link doc-backlink" onClick={() => openDocument(doc.id)}>
           <FileText size={13} aria-hidden="true" /> {docName(doc.path)}
         </button>
+      ))}
+      {sections.map((s) => (
+        <div
+          key={s.title}
+          className="doc-backlink-section"
+          role="group"
+          aria-label={t('docs.backlinkSection', { name: s.title })}
+        >
+          <span className="doc-backlink-title">{t('docs.backlinkSection', { name: s.title })}</span>
+          {s.from.map((doc) => (
+            <button
+              key={doc.id}
+              type="button"
+              className="entity-link doc-backlink"
+              onClick={() => openDocument(doc.id)}
+            >
+              <FileText size={13} aria-hidden="true" /> {docName(doc.path)}
+            </button>
+          ))}
+        </div>
       ))}
       {tasks.map(({ task, board }) => (
         <button key={task.id} type="button" className="entity-link doc-backlink" onClick={() => openTask(task.id)}>

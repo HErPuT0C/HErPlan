@@ -5,6 +5,7 @@
 // palette; who speaks are the cards with a name in the game and the narrator, and a line nobody speaks is
 // marked; a cue stands only inside the text — at its start the fields under the text are what is set.
 
+import { guardedDelete } from '../../state/deleteGuard';
 import {
   ArrowDown,
   ArrowUp,
@@ -607,7 +608,11 @@ export function LineRow({
               size="sm"
               label={t(isOption ? 'story.options.remove' : 'story.lines.remove')}
               icon={<Trash size={14} />}
-              onClick={() => edit(t('story.step.lines'), (g) => removePart(g, nodeId, kind, line.id))}
+              onClick={() =>
+                guardedDelete(project.store.getState(), [line.id], { parts: new Set([line.id]) }, () =>
+                  edit(t('story.step.lines'), (g) => removePart(g, nodeId, kind, line.id)),
+                )
+              }
             />
           </span>
         )}
