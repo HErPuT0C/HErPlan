@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { captureConsole } from './core/log';
 import { platform } from './platform';
 import { isTypingTarget, keyString } from './ui/hotkeys';
+import { listenToAgents } from './state/agentBridge';
 import { closeProject } from './state/project';
 import { flushSettings, loadSettings } from './state/settings';
 import { App } from './ui/App';
@@ -37,6 +38,7 @@ async function start(): Promise<void> {
   captureConsole();
   await loadSettings();
   if (platform().kind === 'tauri') blockBrowserBehaviour();
+  listenToAgents();
   platform().onWindowClose(async () => {
     await closeProject();
     await flushSettings();

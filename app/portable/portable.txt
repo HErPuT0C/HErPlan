@@ -9,6 +9,8 @@ HErPlan — портативная версия
 Папку с программой можно переносить целиком, например на флешку. Обновление: замените HErPlan.exe
 новым из архива следующей версии, папки data и Projects не трогайте.
 Удалите этот файл — и программа будет работать как установленная, с данными в папках пользователя.
+herplan-cli.exe — консольная программа для ИИ-агентов и скриптов (см. «Настройки → Проект → Коннектор
+для ИИ-агентов»); обновляйте её вместе с HErPlan.exe.
 
 Для работы нужен Microsoft Edge WebView2 Runtime. В Windows 11 он есть всегда, в Windows 10 обычно
 тоже. Если программа не запускается, установите его: https://developer.microsoft.com/microsoft-edge/webview2/
@@ -26,6 +28,8 @@ Backups and version history are kept inside each project's folder.
 The program's folder can be moved as a whole, to a USB stick for example. To update, replace
 HErPlan.exe with the one from the next version's archive and leave the data and Projects folders.
 Delete this file and the program works as an installed one, with its data in the user's folders.
+herplan-cli.exe is a console program for AI agents and scripts (see "Settings → Project → Connector
+for AI agents"); update it together with HErPlan.exe.
 
 It needs the Microsoft Edge WebView2 Runtime: always present on Windows 11, usually on Windows 10.
 If the program does not start, install it: https://developer.microsoft.com/microsoft-edge/webview2/

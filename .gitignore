@@ -1,6 +1,7 @@
 # Node
 node_modules/
 dist/
+dist-cli/
 dist-electron/
 *.tsbuildinfo
 .vite/
@@ -39,3 +40,6 @@ prototypes/pdf/out/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# herplan-cli copied for the installer (CI)
+app/src-tauri/binaries/

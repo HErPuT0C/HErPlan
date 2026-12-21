@@ -5,7 +5,7 @@
 
 import type { ProjectData } from '../core/project/types';
 import { frontValue } from './front';
-import { headingAnchor } from './markdown';
+import { headingAnchor } from './anchor';
 import { asDocument, docName, listDocuments, type DocumentFile } from './model';
 
 export interface Section {

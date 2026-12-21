@@ -37,6 +37,8 @@ export interface OutsideMark {
   path: string;
   change: 'created' | 'modified' | 'deleted';
   at: string;
+  /** The agent that made the change through the connector. */
+  by?: string;
 }
 
 export interface ProjectIndex {

@@ -2,6 +2,7 @@ import type { MessageKey } from './ru';
 import { drawEn } from './draw.en';
 import { storyEn } from './story.en';
 import { dialogueEn } from './dialogue.en';
+import { agentsEn } from './agents.en';
 import { docsEn } from './docs.en';
 import { worldEn } from './world.en';
 
@@ -685,6 +686,7 @@ export const en: Record<MessageKey, string> = {
   ...storyEn,
   ...worldEn,
   ...docsEn,
+  ...agentsEn,
   ...dialogueEn,
   ...drawEn,
 };

@@ -276,3 +276,23 @@ p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The connector for AI agents in the project settings (1.0). */
+.agent-connector {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.agent-connector h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.agent-connector code {
+  word-break: break-all;
+}
+.agent-config {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  resize: vertical;
+}

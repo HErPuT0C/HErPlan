@@ -105,3 +105,23 @@ export function withFront(front: readonly string[], key: string, value: string |
   } else if (line !== null) out.push(line);
   return out;
 }
+
+/** The front matter with a list `key: [a, b]` (an empty list removes the key). */
+export function withFrontList(front: readonly string[], key: string, values: readonly string[]): string[] {
+  // The list is read by splitting at commas: a tag keeps no commas or brackets.
+  const clean = values
+    .map((v) =>
+      v
+        .replace(/[,[\]]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter(Boolean);
+  if (!clean.length) return withFront(front, key, null);
+  if (frontList(front, key).join('\n') === clean.join('\n')) return [...front];
+  const out = withFront(front, key, null);
+  const line = `${key}: [${clean.map(yamlScalar).join(', ')}]`;
+  const at = keyLines(front, key);
+  out.splice(at ? at.at : out.length, 0, line);
+  return out;
+}

@@ -4,6 +4,7 @@
 
 import { baseName, normalizeProjectPath } from './paths';
 import type {
+  AgentRequest,
   FileChange,
   AssetEntry,
   BackupInfo,
@@ -146,6 +147,11 @@ export class MemoryPlatform implements Platform {
     if (persist && typeof window !== 'undefined') {
       (window as unknown as { herplanTest?: unknown }).herplanTest = {
         writeOutside: (dir: string, path: string, text: string | null) => this.writeOutside(dir, path, text),
+        // The connector's call, as herplan-cli passes it on while HErPlan has the project open (1.0).
+        agent: (project: string, tool: string, args: unknown) =>
+          this.agentHandler
+            ? this.agentHandler({ project, tool, args })
+            : Promise.resolve({ ok: false, error: { code: 'not_listening', message: 'no handler' } }),
       };
     }
   }
@@ -168,6 +174,19 @@ export class MemoryPlatform implements Platform {
     set.add(onChange);
     this.watchers.set(key, set);
     return () => set.delete(onChange);
+  }
+
+  private agentHandler: ((request: AgentRequest) => Promise<unknown>) | null = null;
+
+  async onAgentRequest(handle: (request: AgentRequest) => Promise<unknown>): Promise<() => void> {
+    this.agentHandler = handle;
+    return () => {
+      if (this.agentHandler === handle) this.agentHandler = null;
+    };
+  }
+
+  async agentCliPath(): Promise<string | null> {
+    return null;
   }
 
   async storeTexts(dir: string, texts: string[]): Promise<string[]> {

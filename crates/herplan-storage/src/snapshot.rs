@@ -30,7 +30,17 @@ pub fn read_project(dir: &Path) -> Result<ProjectSnapshot> {
     require_project(dir)?;
     remove_restore_leftovers(dir)?;
     let removed_temp_files = remove_temp_files(dir)?;
+    read_texts(dir, removed_temp_files)
+}
 
+/// Reads a project like [`read_project`] without cleaning anything up: for another program (`herplan-cli`)
+/// while HErPlan may have the project open and be in the middle of writing a file.
+pub fn read_project_untouched(dir: &Path) -> Result<ProjectSnapshot> {
+    require_project(dir)?;
+    read_texts(dir, 0)
+}
+
+fn read_texts(dir: &Path, removed_temp_files: u32) -> Result<ProjectSnapshot> {
     let mut texts = vec![Found {
         rel: PROJECT_FILE.to_owned(),
         abs: dir.join(PROJECT_FILE),

@@ -4,6 +4,7 @@
 
 import { newId } from '../core/ids';
 import type { ProjectData } from '../core/project/types';
+import { registerKind, sideAnchors } from '../canvas/kinds';
 import { emptyGraph, type GraphDoc, type GraphNode } from '../canvas/model';
 import { asDocument, docName } from '../documents/model';
 import { asEntity } from '../story/entities';
@@ -20,6 +21,18 @@ export interface MapRef {
 
 /** Node kind of a card that points at an object. */
 export const REF_NODE = 'ref';
+
+// Registered here, not with its card in the interface: herplan-cli checks and draws these cards too.
+registerKind({
+  id: REF_NODE,
+  label: 'map.kind.ref',
+  color: '#4f8fe6',
+  size: { w: 220, h: 110 },
+  ports: (n) => sideAnchors(n),
+  graphs: ['projectMap'],
+  // Made by dragging an object onto the map, not from the create menu.
+  hidden: true,
+});
 
 export function mapGraph(data: Pick<ProjectData, 'graphs'>): GraphDoc | undefined {
   return Object.values(data.graphs).find((g) => g.kind === 'projectMap') as GraphDoc | undefined;

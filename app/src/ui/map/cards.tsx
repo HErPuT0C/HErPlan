@@ -3,7 +3,6 @@
 
 import { BookOpen, Contact, FileText, Image as ImageIcon, Link2 } from 'lucide-react';
 import { createContext, useContext } from 'react';
-import { registerKind, sideAnchors } from '../../canvas/kinds';
 import { useStore } from '../../core/useStore';
 import { asDocument } from '../../documents/model';
 import { t, type MessageKey } from '../../i18n';
@@ -86,14 +85,4 @@ function RefBody({ node }: CardBodyProps) {
   );
 }
 
-registerKind({
-  id: REF_NODE,
-  label: 'map.kind.ref',
-  color: '#4f8fe6',
-  size: { w: 220, h: 110 },
-  ports: (n) => sideAnchors(n),
-  graphs: ['projectMap'],
-  // Made by dragging an object onto the map, not from the create menu.
-  hidden: true,
-});
 registerCard(REF_NODE, { body: RefBody, titleEditable: false, icon: Link2 });

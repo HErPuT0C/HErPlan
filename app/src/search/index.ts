@@ -63,6 +63,7 @@ const item = (kind: SearchKind, id: string, name: string, text: string, where: s
 export function plainText(body: string): string {
   return body
     .replace(/^---\n[\s\S]*?\n---\n/, '')
+    .replace(/[ \t]*\{#[A-Za-z0-9_-]+\}[ \t]*$/gm, '')
     .replace(/<[^>]+>/g, '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[\[[^|\]\n]+\|([^|\]\n]*)(?:\|[^\]\n]*)?\]\]/g, '$1')

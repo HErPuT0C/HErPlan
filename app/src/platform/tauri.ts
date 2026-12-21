@@ -7,6 +7,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type {
+  AgentRequest,
   AssetEntry,
   BackupInfo,
   BackupKind,
@@ -180,6 +181,20 @@ export class TauriPlatform implements Platform {
       stop();
       void invoke('watch_stop', { dir }).catch((e) => console.error('watch not stopped', e));
     };
+  }
+
+  async onAgentRequest(handle: (request: AgentRequest) => Promise<unknown>): Promise<() => void> {
+    return listen<AgentRequest & { id: number }>('agent-request', (e) => {
+      const { id, ...request } = e.payload;
+      void handle(request)
+        .catch((error: unknown) => ({ ok: false, error: { code: 'failed', message: String(error) } }))
+        .then((reply) => invoke('agent_reply', { id, reply: JSON.stringify(reply) }))
+        .catch((error: unknown) => console.error('the answer to the agent was not sent', error));
+    });
+  }
+
+  agentCliPath(): Promise<string | null> {
+    return invoke('agent_cli_path');
   }
 
   listBackups(dir: string): Promise<BackupInfo[]> {

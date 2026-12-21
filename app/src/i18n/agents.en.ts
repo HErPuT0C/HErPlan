@@ -1,0 +1,41 @@
+// English strings of the console program and the connector for agents; the same keys as agents.ru.ts.
+
+export const agentsEn = {
+  'lint.damaged': 'The file cannot be read: {detail}',
+  'lint.invalidJson': 'The JSON does not parse: {detail}',
+  'lint.notObject': 'The file does not hold a JSON object',
+  'lint.missingField': 'The field “{field}” is missing or has the wrong form',
+  'lint.badId': 'Wrong id “{id}”: it must have no spaces and no / # | [ ]',
+  'lint.duplicateId': 'The id “{id}” repeats',
+  'lint.idMismatch': 'The id in the file (“{id}”) differs from the file name',
+  'lint.unknownKind': 'Unknown kind of node “{kind}”: HErPlan shows it as a plain node',
+  'lint.unknownColor': 'Unknown colour “{color}”',
+  'lint.unknownIcon': 'Unknown icon “{icon}”',
+  'lint.edgeNoNode': 'An edge leads to the node “{node}”, which is not there',
+  'lint.edgeNoPort': 'The node “{node}” has no port “{port}”',
+  'lint.groupNoNode': 'The group “{group}” holds the node “{node}”, which is not there',
+  'lint.docNoId': 'The document has no herplan-id: HErPlan adds one when it saves the document',
+  'lint.docDuplicateId': 'The herplan-id “{id}” is also used by “{other}”',
+  'lint.linkNowhere': 'The link [[{target}]] leads nowhere',
+  'lint.linkNoSection': 'The link [[{target}]]: the document “{doc}” has no section “{section}”',
+  'lint.refNowhere': 'A card of the map points at “{id}”, which is not there',
+  'lint.assetMissing': 'The picture “{path}” is not in the assets folder',
+  'lint.assetUnused': 'Nothing uses the picture “{path}”',
+  'lint.clean': 'No problems.',
+  'lint.summary': 'Errors: {errors}, warnings: {warnings}, notes: {infos}.',
+  'cli.index.done':
+    'The index is written: {documents} documents, {graphs} graphs, {boards} boards, {entities} cards, {assets} pictures.',
+  'cli.render.done':
+    'The picture is written: {path} ({width}×{height}; {nodes} nodes, {edges} edges, {groups} groups).',
+  'cli.noGraph': 'The project has no graph “{id}”',
+  'agent.title': 'Connector for AI agents',
+  'agent.intro':
+    'An agent (Claude Code, for example) reads and edits the project through the herplan-cli program: while HErPlan is open, edits go through it and show at once.',
+  'agent.cli': 'Program',
+  'agent.cliMissing': 'herplan-cli is not next to HErPlan: it is installed with the Windows program.',
+  'agent.config': 'The .mcp.json file for the folder the agent works in',
+  'agent.copy': 'Copy',
+  'agent.copied': 'Copied',
+  'agent.webOnly': 'The connector works in the Windows program.',
+  'agent.mark': 'Changed by the agent {author}',
+} as const;

@@ -27,6 +27,31 @@
 
 **Без установки (портативная версия).** В том же релизе есть `HErPlan-<версия>-portable.zip`: распакуйте его куда угодно, хоть на флешку, и запустите `HErPlan.exe`. Настройки программа хранит в папке `data` рядом с собой, новые проекты по умолчанию в папке `Projects` там же. Для обновления замените `HErPlan.exe` новым. Подробности в файле `portable.txt` в архиве.
 
+## ИИ-агенты (Claude Code и другие)
+
+Вместе с HErPlan ставится консольная программа **`herplan-cli.exe`** — коннектор для ИИ-агентов и скриптов. Она лежит рядом с `HErPlan.exe`: в установленной версии обычно `%LOCALAPPDATA%\HErPlan\herplan-cli.exe`, в портативной — в той же папке. Точный путь и готовую настройку показывает сама программа: **Настройки → Проект → Коннектор для ИИ-агентов**, кнопка «Копировать».
+
+Чтобы подключить проект к Claude Code, положите в папку, где вы запускаете агента, файл `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "herplan": {
+      "command": "C:\\Users\\<вы>\\AppData\\Local\\HErPlan\\herplan-cli.exe",
+      "args": ["mcp", "--project", "D:\\Projects\\Мой проект"]
+    }
+  }
+}
+```
+
+Агент сможет читать и править разделы документов, узлы и связи графов, задачи, искать по проекту, проверять его и рисовать графы в PNG. Если HErPlan открыт, правки сразу видны в нём, их можно отменить (Ctrl+Z), а файл помечается «Изменил агент …». Без агента тоже пригодится:
+
+- `herplan-cli check --project <папка>` — проверить проект (битые связи, ссылки, повторы id и т. п.; код выхода 1, если есть ошибки);
+- `herplan-cli render --project <папка> --graph <id> [--group <id>] --out граф.png` — картинка графа;
+- `herplan-cli index --project <папка>` — пересобрать оглавление `.herplan/index.json`.
+
+`--json` даёт ответ для программ, `herplan-cli help` — все команды. Формат проекта для агентов описан в `AGENTS.md` и `.herplan/FORMAT.md`, которые HErPlan кладёт в папку проекта.
+
 ## Лицензия
 
 [MIT](LICENSE): пользуйтесь, изменяйте и делитесь свободно.
@@ -61,6 +86,31 @@
 4. On first launch the app offers a **tour of its features** and the **tutorial project "The Last Lantern"**, a short ready-made story that shows how everything fits together. You can take the tour again in **Settings → Learning**.
 
 **Without installing (portable version).** The same release has `HErPlan-<version>-portable.zip`: unpack it anywhere, a USB stick included, and run `HErPlan.exe`. The program keeps its settings in a `data` folder beside it and new projects in a `Projects` folder there by default. To update, replace `HErPlan.exe` with the new one. See `portable.txt` in the archive for details.
+
+### AI agents (Claude Code and others)
+
+HErPlan installs a console program, **`herplan-cli.exe`**, a connector for AI agents and scripts. It sits next to `HErPlan.exe`: usually `%LOCALAPPDATA%\HErPlan\herplan-cli.exe` when installed, the same folder in the portable version. The app shows the exact path and a ready configuration in **Settings → Project → Connector for AI agents** (the Copy button).
+
+To connect a project to Claude Code, put a `.mcp.json` in the folder where you run the agent:
+
+```json
+{
+  "mcpServers": {
+    "herplan": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\HErPlan\\herplan-cli.exe",
+      "args": ["mcp", "--project", "D:\\Projects\\My project"]
+    }
+  }
+}
+```
+
+The agent can read and rewrite sections of documents, nodes and edges of graphs and tasks, search the project, check it and render graphs to PNG. While HErPlan is open, its edits show up there at once, can be undone (Ctrl+Z), and the file is marked "Changed by the agent …". Without an agent:
+
+- `herplan-cli check --project <folder>` checks the project (broken edges and links, repeated ids and so on; exit code 1 on errors);
+- `herplan-cli render --project <folder> --graph <id> [--group <id>] --out graph.png` draws a graph;
+- `herplan-cli index --project <folder>` rebuilds `.herplan/index.json`.
+
+`--json` gives output for programs; `herplan-cli help` lists every command. The project format for agents is described in `AGENTS.md` and `.herplan/FORMAT.md`, which HErPlan puts into the project folder.
 
 ### License
 

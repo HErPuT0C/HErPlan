@@ -69,6 +69,14 @@ export type ErrorCode =
   | 'bad-archive'
   | 'io';
 
+/** A call of an agent's tool for the open project (1.0, spec "ИИ-агенты" 6.5). */
+export interface AgentRequest {
+  /** The project folder the agent works with. */
+  project: string;
+  tool: string;
+  args: unknown;
+}
+
 export interface PlatformError {
   code: ErrorCode;
   message: string;
@@ -182,6 +190,13 @@ export interface Platform {
    * compares contents. Returns the function that stops looking.
    */
   watchProject(dir: string, onChange: (changes: FileChange[]) => void): Promise<() => void>;
+  /**
+   * Calls of agents' tools passed on by the connector (1.0, herplan-cli while HErPlan has the project open):
+   * `handle` answers each. Returns the function that stops listening.
+   */
+  onAgentRequest(handle: (request: AgentRequest) => Promise<unknown>): Promise<() => void>;
+  /** Where the console program herplan-cli is, or null when it is not next to HErPlan (the web build). */
+  agentCliPath(): Promise<string | null>;
 
   exportZip(dir: string, target: string): Promise<void>;
   /** Writes an exported file (JSON for game engines) at a path picked in a save dialog. */

@@ -1,0 +1,41 @@
+// Russian strings of the console program and the connector for agents (1.0, spec "ИИ-агенты", stage 4).
+// Spread into ru.ts; agents.en.ts must define the same keys.
+
+export const agentsRu = {
+  'lint.damaged': 'Файл не читается: {detail}',
+  'lint.invalidJson': 'JSON не разбирается: {detail}',
+  'lint.notObject': 'В файле не объект JSON',
+  'lint.missingField': 'Нет поля «{field}» или оно неверного вида',
+  'lint.badId': 'Неверный id «{id}»: в нём не должно быть пробелов и знаков / # | [ ]',
+  'lint.duplicateId': 'id «{id}» повторяется',
+  'lint.idMismatch': 'id в файле («{id}») не совпадает с именем файла',
+  'lint.unknownKind': 'Неизвестный вид узла «{kind}»: HErPlan покажет его простым узлом',
+  'lint.unknownColor': 'Неизвестный цвет «{color}»',
+  'lint.unknownIcon': 'Неизвестная иконка «{icon}»',
+  'lint.edgeNoNode': 'Стрелка ведёт к узлу «{node}», которого нет',
+  'lint.edgeNoPort': 'У узла «{node}» нет порта «{port}»',
+  'lint.groupNoNode': 'В группе «{group}» узел «{node}», которого нет',
+  'lint.docNoId': 'У документа нет herplan-id: HErPlan добавит его, когда сохранит документ',
+  'lint.docDuplicateId': 'herplan-id «{id}» уже есть у «{other}»',
+  'lint.linkNowhere': 'Ссылка [[{target}]] ведёт в никуда',
+  'lint.linkNoSection': 'Ссылка [[{target}]]: в документе «{doc}» нет раздела «{section}»',
+  'lint.refNowhere': 'Карточка карты ведёт к «{id}», а такого объекта нет',
+  'lint.assetMissing': 'Картинки «{path}» нет в папке assets',
+  'lint.assetUnused': 'Картинку «{path}» нигде не используют',
+  'lint.clean': 'Проблем нет.',
+  'lint.summary': 'Ошибок: {errors}, предупреждений: {warnings}, сведений: {infos}.',
+  'cli.index.done':
+    'Оглавление записано: документов {documents}, графов {graphs}, досок {boards}, карточек {entities}, картинок {assets}.',
+  'cli.render.done': 'Картинка записана: {path} ({width}×{height}; узлов {nodes}, стрелок {edges}, групп {groups}).',
+  'cli.noGraph': 'Графа «{id}» нет в проекте',
+  'agent.title': 'Коннектор для ИИ-агентов',
+  'agent.intro':
+    'Агент (например, Claude Code) читает и правит проект через программу herplan-cli: пока HErPlan открыт, правки идут через него и видны сразу.',
+  'agent.cli': 'Программа',
+  'agent.cliMissing': 'herplan-cli не найдена рядом с HErPlan: она ставится вместе с программой для Windows.',
+  'agent.config': 'Файл .mcp.json для папки, где работает агент',
+  'agent.copy': 'Копировать',
+  'agent.copied': 'Скопировано',
+  'agent.webOnly': 'Коннектор работает в программе для Windows.',
+  'agent.mark': 'Изменил агент {author}',
+} as const;

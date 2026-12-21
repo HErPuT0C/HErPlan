@@ -143,9 +143,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build installer
         working-directory: app
+        shell: pwsh
         run: |
           npm ci
-          npx tauri build
+          npm run build
+          # herplan-cli (the console program for agents and scripts) goes into the installer beside HErPlan.exe.
+          cargo build --release -p herplan-cli
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          Copy-Item ../target/release/herplan-cli.exe src-tauri/binaries/herplan-cli-x86_64-pc-windows-msvc.exe
+          npx tauri build --config src-tauri/tauri.sidecar.json
       - name: Collect installer and portable archive
         id: collect
         shell: pwsh
@@ -159,6 +165,7 @@ jobs:
           $portable = "portable/HErPlan"
           New-Item -ItemType Directory -Force $portable | Out-Null
           Copy-Item target/release/HErPlan.exe $portable
+          Copy-Item target/release/herplan-cli.exe $portable
           Copy-Item app/portable/portable.txt $portable
           Compress-Archive -Path $portable -DestinationPath "dist-installer/$name-portable.zip"
           Get-ChildItem dist-installer | Format-Table Name, Length

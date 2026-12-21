@@ -3,6 +3,7 @@
 import { storyRu } from './story.ru';
 import { drawRu } from './draw.ru';
 import { dialogueRu } from './dialogue.ru';
+import { agentsRu } from './agents.ru';
 import { docsRu } from './docs.ru';
 import { worldRu } from './world.ru';
 
@@ -687,6 +688,7 @@ export const ru = {
   ...storyRu,
   ...worldRu,
   ...docsRu,
+  ...agentsRu,
   ...dialogueRu,
   ...drawRu,
 } as const;

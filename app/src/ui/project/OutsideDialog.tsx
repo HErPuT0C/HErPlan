@@ -98,7 +98,11 @@ function OutsideDialog({ project, onClose }: { project: OpenProject; onClose: ()
             <li key={path} className="backup-row">
               <span className="backup-date">{formatDate(entry.at)}</span>
               <span className="outside-name" title={path}>
-                {fileName(path)} <span className="muted small">· {t(KINDS[entry.kind])}</span>
+                {fileName(path)}{' '}
+                <span className="muted small">
+                  · {t(KINDS[entry.kind])}
+                  {entry.by ? ` · ${t('agent.mark', { author: entry.by })}` : ''}
+                </span>
               </span>
               <Button
                 size="sm"

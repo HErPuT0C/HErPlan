@@ -26,6 +26,7 @@ import Heading from '@tiptap/extension-heading';
 import { ListItem, TaskItem, TaskList } from '@tiptap/extension-list';
 import Paragraph from '@tiptap/extension-paragraph';
 import StarterKit from '@tiptap/starter-kit';
+import { ANCHOR_RE, headingAnchor } from './anchor';
 
 // ---------- what embeds show ----------
 
@@ -648,13 +649,7 @@ const KeptParagraph = Paragraph.extend({
 });
 
 /** `{#k3f9qz}` at the end of a heading: its anchor, which stays when the heading is renamed or renumbered (1.0). */
-const ANCHOR_RE = /[ \t]*\{#([A-Za-z0-9_-]+)\}[ \t]*$/;
-
-/** The anchor at the end of a heading's line and the line without it. */
-export function headingAnchor(text: string): { text: string; anchor: string | null } {
-  const m = ANCHOR_RE.exec(text);
-  return m ? { text: text.slice(0, m.index), anchor: m[1] } : { text, anchor: null };
-}
+export { headingAnchor };
 
 /** Takes `{#…}` off the last piece of text of a heading read from Markdown. */
 function withoutAnchor(tokens: MarkdownToken[]): { tokens: MarkdownToken[]; anchor: string | null } {

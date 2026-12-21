@@ -16,6 +16,7 @@ const found = {
   'app/src-tauri/tauri.conf.json': JSON.parse(read('app/src-tauri/tauri.conf.json')).version,
   'app/src-tauri/Cargo.toml': cargoVersion('app/src-tauri/Cargo.toml'),
   'crates/herplan-storage/Cargo.toml': cargoVersion('crates/herplan-storage/Cargo.toml'),
+  'crates/herplan-cli/Cargo.toml': cargoVersion('crates/herplan-cli/Cargo.toml'),
 };
 const version = found['app/package.json'];
 const problems = Object.entries(found)

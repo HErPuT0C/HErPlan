@@ -24,6 +24,8 @@ export interface SeenEntry {
   hash: string;
   at: string;
   kind: 'created' | 'modified' | 'deleted';
+  /** The agent that made the change through the connector (1.0, spec "ИИ-агенты" 6.5). */
+  by?: string;
 }
 
 /** A file changed both in HErPlan (not yet written) and outside. */
@@ -222,6 +224,27 @@ export class OutsideChanges {
     const before = await platform().storedText(this.dir, entry.hash);
     const after = (await platform().readProjectFile(this.dir, path)) ?? '';
     return { before, after: after.replace(/^\uFEFF/, '') };
+  }
+
+  /**
+   * Files an agent changed through the connector (they are in the project and written already): marked as
+   * changed outside, by the agent, with the version seen before kept for the difference and the rollback.
+   */
+  async byAgent(files: readonly { path: string; before: string | null }[], author: string): Promise<void> {
+    const seen = { ...this.seen.get() };
+    const fresh = files.filter((f) => !(f.path in seen));
+    const hashes = fresh.length
+      ? await platform().storeTexts(
+          this.dir,
+          fresh.map((f) => f.before ?? ''),
+        )
+      : [];
+    const at = new Date().toISOString();
+    fresh.forEach((f, i) => {
+      seen[f.path] = { hash: hashes[i], at, kind: f.before === null ? 'created' : 'modified', by: author };
+    });
+    for (const f of files) if (seen[f.path]) seen[f.path] = { ...seen[f.path], by: author };
+    await this.writeSeen(seen);
   }
 
   /** The owner has seen the outside change. */

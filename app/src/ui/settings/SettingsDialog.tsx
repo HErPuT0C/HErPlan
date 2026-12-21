@@ -261,7 +261,59 @@ function ProjectSettings({ project }: { project: OpenProject }) {
         />
       </div>
       <span className="field-hint">{t('settings.limitsHint')}</span>
+      <AgentConnector dir={project.dir} />
     </>
+  );
+}
+
+/** How to connect an AI agent to this project (1.0, spec "ИИ-агенты" 6.5): the program and a ready .mcp.json. */
+function AgentConnector({ dir }: { dir: string }) {
+  const [cli, setCli] = useState<string | null | undefined>(undefined);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let live = true;
+    platform()
+      .agentCliPath()
+      .then((path) => live && setCli(path))
+      .catch(() => live && setCli(null));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const config = `${JSON.stringify(
+    { mcpServers: { herplan: { command: cli ?? 'herplan-cli', args: ['mcp', '--project', dir] } } },
+    null,
+    2,
+  )}\n`;
+  return (
+    <section className="agent-connector" aria-label={t('agent.title')}>
+      <h3>{t('agent.title')}</h3>
+      <p className="muted small">{t('agent.intro')}</p>
+      {platform().kind !== 'tauri' ? (
+        <p className="muted small">{t('agent.webOnly')}</p>
+      ) : cli === null ? (
+        <p className="muted small">{t('agent.cliMissing')}</p>
+      ) : (
+        <p className="small">
+          {t('agent.cli')}: <code>{cli ?? '…'}</code>
+        </p>
+      )}
+      <label className="field">
+        <span className="field-label">{t('agent.config')}</span>
+        <textarea className="agent-config" readOnly rows={9} value={config} spellCheck={false} />
+      </label>
+      <Button
+        icon={<Check size={16} />}
+        onClick={() =>
+          void navigator.clipboard.writeText(config).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          })
+        }
+      >
+        {copied ? t('agent.copied') : t('agent.copy')}
+      </Button>
+    </section>
   );
 }
 

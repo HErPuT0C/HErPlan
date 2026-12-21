@@ -376,3 +376,101 @@ test('deleting a line a condition mentions asks first and shows where (1.0, 5.5)
   await expect(page.locator('.cnode', { hasText: 'Встреча' }).first()).not.toContainText('старое ружьё');
   expect(errors).toEqual([]);
 });
+
+// What the tools answer, loosely: the test reads only a few fields.
+type Reply = {
+  ok: boolean;
+  result: { rev: string; graphs: { id: string; kind: string }[]; nodes: { id: string }[] };
+  error: { code: string };
+};
+
+async function agent(page: Page, tool: string, args: unknown): Promise<Reply> {
+  return page.evaluate(
+    async ([name, a]) => {
+      const fs = JSON.parse(localStorage.getItem('herplan.web.fs.v1') ?? '{}') as { files: Files };
+      const meta = Object.keys(fs.files).find((k) => k.endsWith('/project.json'))!;
+      const dir = meta.slice(0, -'/project.json'.length);
+      const test = (
+        window as unknown as {
+          herplanTest: { agent: (d: string, t: string, a: unknown) => Promise<Reply> };
+        }
+      ).herplanTest;
+      return test.agent(dir, name as string, a);
+    },
+    [tool, args] as const,
+  );
+}
+
+test('an agent through the connector: the edit shows at once, is marked with its name and undone with Ctrl+Z (1.0, 6.4)', async ({
+  page,
+}) => {
+  const { errors } = await openWithDocs(page);
+  await page.getByRole('button', { name: /Документы/ }).click();
+  const tree = page.getByRole('navigation', { name: 'Документы' });
+  await tree.getByRole('button', { name: 'Агент', exact: true }).click();
+  const text = page.getByLabel('Текст документа');
+  await expect(text).toContainText('Первый абзац');
+
+  await expect.poll(async () => (await projectFiles(page))['.herplan/migrations.json'] ?? '').toContain('escapes');
+  const before = (await projectFiles(page))['documents/Агент.md'];
+  const read = await agent(page, 'read_doc', { id: 'd-agent' });
+  expect(read.ok).toBe(true);
+  const stale = await agent(page, 'write_doc', {
+    id: 'd-agent',
+    mode: 'append',
+    text: 'Не должно попасть.',
+    base_rev: 'old',
+    author: 'claude',
+  });
+  expect(stale.error.code).toBe('stale');
+  const written = await agent(page, 'write_doc', {
+    id: 'd-agent',
+    mode: 'append',
+    text: '## Итоги\n\nДописано агентом.',
+    base_rev: read.result.rev,
+    author: 'claude',
+  });
+  expect(written.ok).toBe(true);
+  await expect(text).toContainText('Дописано агентом');
+  await expect.poll(async () => (await projectFiles(page))['documents/Агент.md']).toContain('Дописано агентом');
+  const file = (await projectFiles(page))['documents/Агент.md'];
+  expect(file).toContain('updated-by: claude');
+  // Untouched blocks keep their bytes.
+  expect(file.replace('updated-by: claude\n', '').startsWith(`${before.trimEnd()}\n\n## Итоги {#`)).toBe(true);
+
+  // A node added beside another one in the open graph.
+  const graphs = await agent(page, 'index', {});
+  const chapter = graphs.result.graphs.find((g) => g.kind === 'chapter')!;
+  const graph = await agent(page, 'read_graph', { id: chapter.id });
+  const near = graph.result.nodes[0].id;
+  const patched = await agent(page, 'patch_graph', {
+    id: chapter.id,
+    base_rev: graph.result.rev,
+    author: 'claude',
+    ops: [{ op: 'add_node', node: { kind: 'scene', title: 'Сцена агента' }, near }],
+  });
+  expect(patched.ok).toBe(true);
+
+  // The owner sees who changed what.
+  await page.getByRole('button', { name: 'Изменено снаружи: 2' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Изменено снаружи' });
+  await expect(dialog.getByRole('listitem').filter({ hasText: 'Агент.md' })).toContainText('Изменил агент claude');
+  await dialog.getByRole('button', { name: 'Закрыть' }).last().click();
+
+  // Both steps are in the history: Ctrl+Z takes back the node, then the paragraph.
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(text).not.toContainText('Дописано агентом');
+  await expect
+    .poll(async () => (await projectFiles(page))['documents/Агент.md'], { timeout: 20_000 })
+    .not.toContain('Дописано агентом');
+
+  // Settings show how to connect an agent to this project.
+  await page.getByRole('button', { name: 'Настройки' }).click();
+  const settings = page.getByRole('dialog', { name: 'Настройки' });
+  await settings.getByRole('tab', { name: 'Проект' }).click();
+  const connector = settings.getByRole('region', { name: 'Коннектор для ИИ-агентов' });
+  await expect(connector).toContainText('Коннектор работает в программе для Windows.');
+  await expect(connector.getByRole('textbox')).toHaveValue(/"args": \[\s*"mcp",\s*"--project",/);
+  expect(errors).toEqual([]);
+});

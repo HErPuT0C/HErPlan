@@ -60,6 +60,8 @@ pub fn run() {
             commands::project_import_folder,
             commands::system_info,
             commands::report_save,
+            agent::agent_reply,
+            agent::agent_cli_path,
         ])
         // The window is made here rather than from the configuration: the portable build gives the web view a
         // data folder of its own beside the program instead of the user's local application data.
@@ -77,6 +79,7 @@ pub fn run() {
                 window = window.data_directory(data.join("webview"));
             }
             window.build()?;
+            agent::start(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

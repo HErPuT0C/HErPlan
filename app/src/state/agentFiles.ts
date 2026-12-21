@@ -76,6 +76,7 @@ export class AgentFiles {
       path,
       change: e.kind,
       at: e.at,
+      ...(e.by ? { by: e.by } : {}),
     }));
     const text = indexText(
       buildIndex(this.store.getState(), { app: this.app, now: new Date().toISOString(), assets, outside }),
