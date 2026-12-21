@@ -123,11 +123,12 @@ test('version history: a labelled version is listed and can be restored', async 
   await createProject(page, 'Версии');
   await page.getByRole('button', { name: 'История версий' }).click();
   const dialog = page.getByRole('dialog', { name: 'История версий' });
-  await expect(dialog.getByText('Копий пока нет')).toBeVisible();
+  // 1.0: a snapshot of the new project was made when it opened.
+  await expect(dialog.getByText('Копия при открытии проекта')).toBeVisible();
   await dialog.getByLabel('Новая версия').fill('Первая версия');
   await dialog.getByRole('button', { name: 'Сохранить версию' }).click();
   await expect(dialog.getByText('Первая версия')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Восстановить' }).click();
+  await dialog.getByRole('button', { name: 'Восстановить' }).first().click();
   await page
     .getByRole('dialog', { name: 'Восстановить эту копию?' })
     .getByRole('button', { name: 'Восстановить' })

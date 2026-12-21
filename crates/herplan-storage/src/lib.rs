@@ -17,10 +17,12 @@ mod backup;
 mod clock;
 mod error;
 mod layout;
+mod lock;
 mod model;
 mod paths;
 mod settings;
 mod snapshot;
+mod store;
 mod walk;
 mod write;
 
@@ -35,7 +37,13 @@ pub use atomic::{
 };
 pub use backup::{create_backup, list_backups, prune_backups, restore_backup};
 pub use error::{code_for, ErrorCode, Result, StorageError};
+
+/// The current moment as ISO 8601 UTC with seconds, e.g. "2026-12-21T10:00:00Z".
+pub fn now_iso() -> String {
+    clock::Utc::now().iso()
+}
 pub use layout::{create_project, ensure_layout, path_status, LAYOUT_DIRS};
+pub use lock::{process_alive, read_lock, remove_lock, write_lock, LockInfo, LockIpc, LOCK_FILE};
 pub use model::{
     AssetEntry, AssetInfo, AssetKind, BackupInfo, BackupKind, DamageReason, DamagedFile, FileText,
     PathStatus, ProjectSnapshot,
@@ -43,4 +51,9 @@ pub use model::{
 pub use paths::{require_absolute, validate_rel_path, PROJECT_FILE};
 pub use settings::{load_settings, save_report, save_settings, SETTINGS_FILE};
 pub use snapshot::{read_project, read_project_file};
+pub use store::{
+    create_snapshot, is_snapshot, list_snapshots, migrate_zip, migrate_zips, prune_snapshots,
+    restore_snapshot, snapshot_file, snapshot_if_changed, store_dir, store_objects, stored_object,
+    SnapshotEntry,
+};
 pub use write::{import_file, write_project};

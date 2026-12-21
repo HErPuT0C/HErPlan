@@ -1,5 +1,6 @@
 //! HErPlan desktop shell: window, commands exposed to the interface, wiring to the storage crate.
 
+mod agent;
 mod commands;
 mod portable;
 
@@ -26,6 +27,8 @@ pub fn run() {
             commands::project_read,
             commands::project_read_file,
             commands::project_write,
+            commands::project_lock,
+            commands::project_unlock,
             commands::project_import_file,
             commands::project_allow_assets,
             commands::asset_allow_file,
@@ -42,6 +45,9 @@ pub fn run() {
             commands::backup_list,
             commands::backup_prune,
             commands::backup_restore,
+            commands::backup_snapshot_if_changed,
+            commands::backup_migrate,
+            commands::backup_file,
             commands::project_export_zip,
             commands::export_text,
             commands::export_files,
@@ -69,6 +75,11 @@ pub fn run() {
             window.build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to start HErPlan");
+        .build(tauri::generate_context!())
+        .expect("failed to start HErPlan")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                commands::release_locks();
+            }
+        });
 }

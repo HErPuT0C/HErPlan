@@ -43,7 +43,7 @@ function benchProject(nodes: number): OpenProject {
   const data = newProject({ name: 'Benchmark', appVersion: __APP_VERSION__ });
   const graph = benchGraph(nodes, Math.round(nodes * 1.6));
   data.graphs[graph.id] = graph as unknown as ProjectData['graphs'][string];
-  return { dir: '', store: new Store(data), saver: null, backups: null, readOnly: true, issues: [] };
+  return { dir: '', store: new Store(data), saver: null, backups: null, readOnly: true, issues: [], lock: null };
 }
 
 function nextFrame(): Promise<number> {

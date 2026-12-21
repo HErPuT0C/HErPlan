@@ -4,7 +4,7 @@
 //! pool, so the window stays responsive while a large project is read or zipped. Tauri maps the
 //! camelCase argument names of the interface (`destDir`) to these snake_case parameters.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
@@ -119,6 +119,65 @@ pub async fn project_write(
 ) -> CommandResult<()> {
     let dir = absolute(&dir)?;
     blocking(move || storage::write_project(&dir, &writes, &deletes)).await
+}
+
+/// Projects this process holds the lock of, with the moment it was taken (1.0, `.herplan/lock`).
+static LOCKS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+
+/// Writes `.herplan/lock` of an open project: this process, and whether it has unsaved changes and takes
+/// in outside changes. The first call for a folder takes the lock; later calls update it.
+#[tauri::command]
+pub async fn project_lock(
+    app: AppHandle,
+    dir: String,
+    unsaved: bool,
+    watching: bool,
+) -> CommandResult<()> {
+    let dir = absolute(&dir)?;
+    let started_at = {
+        let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+        locks
+            .get_or_insert_with(HashMap::new)
+            .entry(dir.clone())
+            .or_insert_with(storage::now_iso)
+            .clone()
+    };
+    let info = storage::LockInfo {
+        pid: std::process::id(),
+        app: format!("HErPlan {}", app.package_info().version),
+        started_at,
+        unsaved,
+        watching,
+        ipc: crate::agent::lock_ipc(),
+    };
+    blocking(move || storage::write_lock(&dir, &info)).await
+}
+
+/// Removes the lock when the project is closed.
+#[tauri::command]
+pub async fn project_unlock(dir: String) -> CommandResult<()> {
+    let dir = absolute(&dir)?;
+    if let Some(locks) = LOCKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        locks.remove(&dir);
+    }
+    blocking(move || storage::remove_lock(&dir, std::process::id())).await
+}
+
+/// On exit: the locks still held go (a project left open when the window closed).
+pub fn release_locks() {
+    let held: Vec<PathBuf> = LOCKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .map(|m| m.into_keys().collect())
+        .unwrap_or_default();
+    for dir in held {
+        let _ = storage::remove_lock(&dir, std::process::id());
+    }
 }
 
 #[tauri::command]
@@ -270,26 +329,54 @@ pub fn asset_allow_file(app: AppHandle, path: String) -> CommandResult<()> {
         .map_err(shell_error)
 }
 
+/// 1.0: versions are snapshots in the project's store (backups/objects, backups/snapshots); zips of earlier
+/// versions are listed and restored until they are moved in.
 #[tauri::command]
 pub async fn backup_create(
     dir: String,
     kind: BackupKind,
     label: Option<String>,
+    reason: Option<String>,
 ) -> CommandResult<BackupInfo> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::create_backup(&dir, kind, label.as_deref())).await
+    blocking(move || storage::create_snapshot(&dir, kind, label.as_deref(), reason.as_deref()))
+        .await
+}
+
+#[tauri::command]
+pub async fn backup_snapshot_if_changed(
+    dir: String,
+    reason: String,
+) -> CommandResult<Option<BackupInfo>> {
+    let dir = absolute(&dir)?;
+    blocking(move || storage::snapshot_if_changed(&dir, &reason)).await
+}
+
+#[tauri::command]
+pub async fn backup_migrate(dir: String) -> CommandResult<u32> {
+    let dir = absolute(&dir)?;
+    blocking(move || storage::migrate_zips(&dir)).await
 }
 
 #[tauri::command]
 pub async fn backup_list(dir: String) -> CommandResult<Vec<BackupInfo>> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::list_backups(&dir)).await
+    blocking(move || {
+        let mut all = storage::list_snapshots(&dir)?;
+        all.extend(storage::list_backups(&dir)?);
+        all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(all)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn backup_prune(dir: String, keep: Option<u32>) -> CommandResult<u32> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::prune_backups(&dir, keep)).await
+    blocking(
+        move || Ok(storage::prune_snapshots(&dir, keep)? + storage::prune_backups(&dir, keep)?),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -300,7 +387,26 @@ pub async fn backup_restore(
     safety_label: String,
 ) -> CommandResult<BackupInfo> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::restore_backup(&dir, kind, &name, &safety_label)).await
+    blocking(move || {
+        if storage::is_snapshot(&dir, &name) {
+            storage::restore_snapshot(&dir, &name, &safety_label)
+        } else {
+            storage::restore_backup(&dir, kind, &name, &safety_label)
+        }
+    })
+    .await
+}
+
+/// The text of one file in a version (to show what changed outside, to take one file back); null when the
+/// version does not hold it.
+#[tauri::command]
+pub async fn backup_file(dir: String, name: String, path: String) -> CommandResult<Option<String>> {
+    let dir = absolute(&dir)?;
+    blocking(move || {
+        Ok(storage::snapshot_file(&dir, &name, &path)?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    })
+    .await
 }
 
 #[tauri::command]

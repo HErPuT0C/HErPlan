@@ -48,6 +48,8 @@ export interface BackupInfo {
   createdAt: string;
   size: number;
   label: string | null;
+  /** Why an automatic snapshot was made (1.0): "interval", "close", "start", "outside", "migration"… */
+  reason?: string;
 }
 
 export type ErrorCode =
@@ -94,6 +96,13 @@ export interface Platform {
   readProjectFile(dir: string, path: string): Promise<string | null>;
   /** Atomic writes, then deletes. Paths are validated: nothing outside the project or inside backups/. */
   writeProject(dir: string, writes: FileText[], deletes: string[]): Promise<void>;
+  /**
+   * Writes ".herplan/lock" of the open project (1.0): this process, whether it has unsaved changes and whether it
+   * takes in changes made from outside. Agents read it before writing files. The first call takes the lock.
+   */
+  lockProject(dir: string, state: { unsaved: boolean; watching: boolean }): Promise<void>;
+  /** Removes the lock when the project closes. */
+  unlockProject(dir: string): Promise<void>;
   /** Copies an outside file into the project, e.g. a cover into "assets"; returns its relative path. */
   importFile(dir: string, source: string, destDir: string): Promise<string>;
   /** URL the interface can show in <img> for a file inside the project. */
@@ -138,12 +147,25 @@ export interface Platform {
    */
   replaceAsset(dir: string, path: string, data: Uint8Array): Promise<void>;
 
-  createBackup(dir: string, kind: BackupKind, label: string | null): Promise<BackupInfo>;
+  /**
+   * A snapshot of the project (1.0): each file is stored once by its content in the project's store
+   * (`backups/` or the folder set in the project), so many versions take little space; pictures are included.
+   */
+  createBackup(dir: string, kind: BackupKind, label: string | null, reason?: string): Promise<BackupInfo>;
+  /** An automatic snapshot only if the files differ from the newest one (on start, before an outside change). */
+  snapshotIfChanged(dir: string, reason: string): Promise<BackupInfo | null>;
+  /** Moves zips of HErPlan before 1.0 into the store; returns how many. */
+  migrateBackups(dir: string): Promise<number>;
   listBackups(dir: string): Promise<BackupInfo[]>;
-  /** Deletes the oldest automatic copies beyond `keep`; null keeps all. Manual versions are never deleted. */
+  /**
+   * Deletes automatic snapshots beyond the newest `keep`, except the newest of each of the last 30 days and of
+   * each week; null keeps all. Manual versions are never deleted.
+   */
   pruneBackups(dir: string, keep: number | null): Promise<number>;
   /** Makes a manual safety copy with `safetyLabel`, then replaces the project content with the copy. */
   restoreBackup(dir: string, kind: BackupKind, name: string, safetyLabel: string): Promise<BackupInfo>;
+  /** The text of one file in a version; null when the version does not hold it. */
+  backupFile(dir: string, name: string, path: string): Promise<string | null>;
 
   exportZip(dir: string, target: string): Promise<void>;
   /** Writes an exported file (JSON for game engines) at a path picked in a save dialog. */

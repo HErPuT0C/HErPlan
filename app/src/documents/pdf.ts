@@ -87,6 +87,17 @@ function block(n: JSONContent, input: PdfInput): Pdf | null {
         ? { ol: items, start: Number(n.attrs?.start) || 1, style: 'list' }
         : { ul: items, style: 'list' };
     }
+    case 'taskList':
+      return {
+        ul: (n.content ?? []).map((item) => {
+          const [first, ...rest] = blocks(item.content, input);
+          const mark = item.attrs?.checked ? '[x] ' : '[ ] ';
+          const head = first && 'text' in first ? { ...first, text: [mark, first.text] } : { text: mark };
+          return { stack: [head, ...rest] };
+        }),
+        type: 'none',
+        style: 'list',
+      };
     case 'blockquote':
       return {
         table: { widths: ['*'], body: [[{ stack: blocks(n.content, input), color: MUTED }]] },

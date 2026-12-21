@@ -9,7 +9,11 @@ export type JsonObject = { [key: string]: unknown };
 export type BackupKeep = number | 'all';
 
 export interface ProjectSettings {
-  backups: { keep: BackupKeep; intervalMinutes: number };
+  /**
+   * `keep: 'all'` never deletes old snapshots. `dir` (1.0): the folder of the snapshot store, relative to the
+   * project or absolute; "backups" when not set.
+   */
+  backups: { keep: BackupKeep; intervalMinutes: number; dir?: string };
   dialogueLimits: { maxLines: number; maxLineChars: number };
   [extra: string]: unknown;
 }

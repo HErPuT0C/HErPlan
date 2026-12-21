@@ -236,11 +236,11 @@ test('values from the palette: who speaks, their faces, emotes by picture, style
 }) => {
   const { errors } = await openCrypt(page);
 
-  // On opening, the owner's file is tidied: no empty marks, the emote at the start of line 2 is its field.
+  // The owner's file is shown tidied (no empty marks, the emote at the start of line 2 in its field), but since
+  // 1.0 opening changes no file: it is written tidied with the first real edit.
   const first = await saved(page);
   const talkNode = first.nodes.find((n) => n.id === 'talk')!;
-  expect(talkNode.marks!.map((m) => m.id)).toEqual(['m5']);
-  expect(talkNode.lines![1]).toMatchObject({ emote: 'exclaim' });
+  expect(talkNode.marks!.map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
 
   // Who speaks: the narrator and the cards with a name in the game; nobody — "who speaks?".
   const l1 = await openLine(page, 1);
@@ -297,6 +297,7 @@ test('values from the palette: who speaks, their faces, emotes by picture, style
   const after = (await saved(page)).nodes.find((n) => n.id === 'talk')!;
   expect(after.lines![0]).toMatchObject({ face: 'angry', style: 'anger' });
   expect(after.lines![1].emote).toBeUndefined();
+  expect(after.marks!.map((m) => m.id)).toEqual(['m5']);
   await shot(page, 'l2-line');
   expect(errors).toEqual([]);
 });

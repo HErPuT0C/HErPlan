@@ -7,6 +7,7 @@ import { BackupScheduler } from '../core/project/backups';
 import { COLLECTIONS } from '../core/project/files';
 import { loadProject, type LoadIssue } from '../core/project/load';
 import { applyMigrations, planMigrations, readFormatVersion } from '../core/project/migrate';
+import { MIGRATIONS_FILE, readMigrations, tidyDocumentTexts } from '../core/project/tidyDocs';
 import { FORMAT_VERSION, type ProjectData } from '../core/project/types';
 import { Store } from '../core/store';
 import { t } from '../i18n';
@@ -16,6 +17,7 @@ import '../story/kinds';
 import { applyStamps, editStamps } from '../story/transfer';
 import { platform, isPlatformError, type PlatformError, type ProjectSnapshot } from '../platform';
 import { settings, updateSettings, withRecent } from './settings';
+import { ProjectLock } from './lock';
 
 export interface OpenProject {
   dir: string;
@@ -25,6 +27,8 @@ export interface OpenProject {
   backups: BackupScheduler | null;
   readOnly: boolean;
   issues: LoadIssue[];
+  /** ".herplan/lock" while the project is open (1.0); null when read-only. */
+  lock: ProjectLock | null;
 }
 
 export type OpenFailure =
@@ -50,6 +54,10 @@ export async function openProject(dir: string): Promise<OpenResult> {
   try {
     snapshot = await platform().readProject(dir);
     const version = readFormatVersion(snapshot);
+    const writable = version === null || version <= FORMAT_VERSION;
+    // 1.0: zips of earlier versions move into the snapshot store, and what changed while HErPlan was closed
+    // (agents, git, a text editor) gets into a snapshot before anything else happens.
+    if (writable) await snapshotOnStart(dir);
     if (version !== null && version < FORMAT_VERSION) {
       const plan = planMigrations(version);
       if (!plan) return { ok: false, dir, failure: { kind: 'no-migration', from: version } };
@@ -59,6 +67,7 @@ export async function openProject(dir: string): Promise<OpenResult> {
       await platform().writeProject(dir, writes, deletes);
       snapshot = await platform().readProject(dir);
     }
+    if (writable && (await tidyEscapesOnce(dir, snapshot))) snapshot = await platform().readProject(dir);
   } catch (e) {
     return { ok: false, dir, failure: { kind: 'platform', error: toPlatformError(e) } };
   }
@@ -77,12 +86,13 @@ export async function openProject(dir: string): Promise<OpenResult> {
         existingFiles,
         documentPaths: result.documentPaths,
         beforeFlush: flushEdits,
+        diskTexts: snapshot.files.map((f) => [f.path, f.text] as [string, string]),
       });
   const backups =
     saver &&
     new BackupScheduler(store, {
       flush: () => saver.flush(),
-      create: () => platform().createBackup(dir, 'auto', null),
+      create: (reason) => platform().createBackup(dir, 'auto', null, reason),
       prune: (keep) => platform().pruneBackups(dir, keep),
       isActive: () => document.visibilityState === 'visible',
       onError: (e) => console.error('automatic backup failed', e),
@@ -92,21 +102,58 @@ export async function openProject(dir: string): Promise<OpenResult> {
     // 0.8.1: empty marks of the game go, cues at the start of a line move into its fields. Not an undo step,
     // and before the edit times are kept: tidying is not an edit of the conversation.
     // 0.8.5: cards of dialogues and choices as tall as their lines wrap.
+    // 1.0: shown tidied, written only with a real edit of the object (opening a project changes no file).
     store.dispatch(
       'tidy',
       (d) => {
         tidyProject(d as ProjectData);
         refitCards(d as ProjectData);
       },
-      { history: false },
+      { history: false, save: false },
     );
     stampEdits(store);
   }
 
-  const project: OpenProject = { dir, store, saver, backups, readOnly: result.readOnly, issues: result.issues };
+  const lock = saver && new ProjectLock(dir, saver);
+  const project: OpenProject = {
+    dir,
+    store,
+    saver,
+    backups,
+    readOnly: result.readOnly,
+    issues: result.issues,
+    lock,
+  };
   rememberRecent(project);
   currentProject.set(project);
   return { ok: true, project };
+}
+
+async function snapshotOnStart(dir: string): Promise<void> {
+  try {
+    await platform().migrateBackups(dir);
+    await platform().snapshotIfChanged(dir, 'start');
+  } catch (e) {
+    console.error('start snapshot failed', e);
+  }
+}
+
+/** The one-time cleanup of needless escapes in documents (core/project/tidyDocs.ts); true if files changed. */
+async function tidyEscapesOnce(dir: string, snapshot: ProjectSnapshot): Promise<boolean> {
+  const done = readMigrations(
+    await platform()
+      .readProjectFile(dir, MIGRATIONS_FILE)
+      .catch(() => null),
+  );
+  if (done.escapes) return false;
+  const writes = tidyDocumentTexts(snapshot.files);
+  if (writes.length) await platform().snapshotIfChanged(dir, 'migration');
+  const mark = {
+    path: MIGRATIONS_FILE,
+    text: `${JSON.stringify({ ...done, escapes: new Date().toISOString() }, null, 2)}\n`,
+  };
+  await platform().writeProject(dir, [...writes, mark], []);
+  return writes.length > 0;
 }
 
 /**
@@ -167,5 +214,6 @@ export async function closeProject({ discard = false } = {}): Promise<void> {
   }
   project.backups?.dispose();
   project.saver?.dispose();
+  await project.lock?.release();
   currentProject.set(null);
 }

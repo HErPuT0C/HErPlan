@@ -173,10 +173,21 @@ function ProjectSettings({ project }: { project: OpenProject }) {
     value: String(n),
     label: t('settings.keepLast', { count: n }),
   }));
-  keepOptions.push({ value: 'all', label: t('settings.keepAll') });
   if (backups.keep !== 'all' && !keepOptions.some((o) => o.value === String(backups.keep))) {
     keepOptions.unshift({ value: String(backups.keep), label: t('settings.keepLast', { count: backups.keep }) });
   }
+  const setKeep = (keep: BackupKeep) =>
+    store.dispatch(t('history.step.backupPolicy'), (d) => {
+      d.meta.settings.backups.keep = keep;
+    });
+  const setDir = (raw: string) => {
+    const dir = raw.trim();
+    if (dir === (backups.dir ?? '')) return;
+    store.dispatch(t('history.step.backupPolicy'), (d) => {
+      if (dir) d.meta.settings.backups.dir = dir;
+      else delete d.meta.settings.backups.dir;
+    });
+  };
 
   const setLimit = (key: 'maxLines' | 'maxLineChars', raw: string) => {
     const value = Number(raw);
@@ -193,18 +204,24 @@ function ProjectSettings({ project }: { project: OpenProject }) {
   return (
     <>
       <p className="muted small">{t('settings.projectHint')}</p>
-      <SelectField
-        label={t('settings.backupKeep')}
-        value={String(backups.keep)}
-        disabled={readOnly}
-        options={keepOptions}
-        onChange={(v) => {
-          const keep: BackupKeep = v === 'all' ? 'all' : Number(v);
-          store.dispatch(t('history.step.backupPolicy'), (d) => {
-            d.meta.settings.backups.keep = keep;
-          });
-        }}
-      />
+      <div className="field">
+        <Switch
+          label={t('settings.backupPrune')}
+          checked={backups.keep !== 'all'}
+          disabled={readOnly}
+          onChange={(on) => setKeep(on ? 50 : 'all')}
+        />
+        <span className="field-hint">{t('settings.backupPruneHint')}</span>
+      </div>
+      {backups.keep !== 'all' && (
+        <SelectField
+          label={t('settings.backupKeep')}
+          value={String(backups.keep)}
+          disabled={readOnly}
+          options={keepOptions}
+          onChange={(v) => setKeep(Number(v))}
+        />
+      )}
       <SelectField
         label={t('settings.backupInterval')}
         value={backups.intervalMinutes}
@@ -216,6 +233,14 @@ function ProjectSettings({ project }: { project: OpenProject }) {
           })
         }
         hint={t('settings.backupIntervalHint')}
+      />
+      <TextField
+        label={t('settings.backupDir')}
+        defaultValue={backups.dir ?? ''}
+        placeholder={t('settings.backupDirDefault')}
+        disabled={readOnly}
+        hint={t('settings.backupDirHint')}
+        onBlur={(e) => setDir(e.target.value)}
       />
       <div className="field-row">
         <TextField

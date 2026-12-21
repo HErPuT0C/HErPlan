@@ -65,6 +65,13 @@ function splitFront(text: string): { lines: string[] | null; body: string } {
   return { lines: m[1].split(/\r?\n/), body: t.slice(m[0].length) };
 }
 
+/** Where the Markdown of a document file starts: after a byte order mark and the front matter (1.0). */
+export function bodyStart(text: string): number {
+  const bom = text.startsWith('\uFEFF') ? 1 : 0;
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text.slice(bom));
+  return bom + (m ? m[0].length : 0);
+}
+
 /** A file read from disk (`path` relative to the project, "documents/…/x.md") as a document. */
 export function readDocumentFile(path: string, text: string): DocumentFile {
   const { lines, body } = splitFront(text);

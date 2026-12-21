@@ -1,13 +1,22 @@
 import { ArchiveRestore, Save } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from '../../core/useStore';
-import { formatBytes, formatDate, t } from '../../i18n';
+import { formatBytes, formatDate, t, type MessageKey } from '../../i18n';
 import { platform, type BackupInfo } from '../../platform';
 import { closeProject, openOrThrow, type OpenProject } from '../../state/project';
 import { Button, Dialog, EmptyState, TextField, toast } from '../components';
 import { errorText } from '../errors';
 
 /** Version history (FR-SAV-05): automatic copies and manual versions; restore; new labelled version. */
+/** Why an automatic snapshot was made (1.0), as shown in the list. */
+const REASONS: Record<string, MessageKey> = {
+  interval: 'history.auto',
+  close: 'history.reason.close',
+  start: 'history.reason.start',
+  migration: 'history.reason.migration',
+  outside: 'history.reason.outside',
+};
+
 export function HistoryDialog({
   project,
   open,
@@ -104,7 +113,11 @@ function History({ project, onClose }: { project: OpenProject; onClose: () => vo
               <li key={`${b.kind}/${b.name}`} className="backup-row">
                 <span className="backup-date">{formatDate(b.createdAt)}</span>
                 <span className={`backup-kind backup-kind-${b.kind}`}>
-                  {b.kind === 'auto' ? t('history.auto') : b.label || t('history.manual')}
+                  {b.kind === 'auto'
+                    ? b.reason && REASONS[b.reason]
+                      ? t(REASONS[b.reason])
+                      : t('history.auto')
+                    : b.label || t('history.manual')}
                 </span>
                 <span className="muted small">{formatBytes(b.size)}</span>
                 {!project.readOnly && (

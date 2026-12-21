@@ -62,7 +62,7 @@ export function layoutPages(pieces: readonly Piece[]): Layout {
 }
 
 /** Containers cut between their children: lists, their items, quotes. */
-const CUT = new Set(['bulletList', 'orderedList', 'listItem', 'blockquote']);
+const CUT = new Set(['bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'blockquote']);
 
 /** The pieces of the document: leaves under lists and quotes, other blocks whole. */
 function pieces(doc: PmNode): { pos: number; gapPos: number; pageBreak: boolean }[] {

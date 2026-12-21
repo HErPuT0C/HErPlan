@@ -97,6 +97,9 @@ pub struct BackupInfo {
     pub created_at: String,
     pub size: u64,
     pub label: Option<String>,
+    /// Why an automatic snapshot was made (1.0): "interval", "close", "start", "outside", "migration"…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[cfg(test)]
@@ -139,6 +142,7 @@ mod tests {
             created_at: "2026-10-18T09:40:00Z".into(),
             size: 10,
             label: None,
+            reason: None,
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),

@@ -66,6 +66,14 @@ export class TauriPlatform implements Platform {
     return invoke('project_write', { dir, writes, deletes });
   }
 
+  lockProject(dir: string, state: { unsaved: boolean; watching: boolean }): Promise<void> {
+    return invoke('project_lock', { dir, unsaved: state.unsaved, watching: state.watching });
+  }
+
+  unlockProject(dir: string): Promise<void> {
+    return invoke('project_unlock', { dir });
+  }
+
   importFile(dir: string, source: string, destDir: string): Promise<string> {
     return invoke('project_import_file', { dir, source, destDir });
   }
@@ -129,8 +137,20 @@ export class TauriPlatform implements Platform {
     });
   }
 
-  createBackup(dir: string, kind: BackupKind, label: string | null): Promise<BackupInfo> {
-    return invoke('backup_create', { dir, kind, label });
+  createBackup(dir: string, kind: BackupKind, label: string | null, reason?: string): Promise<BackupInfo> {
+    return invoke('backup_create', { dir, kind, label, reason: reason ?? null });
+  }
+
+  snapshotIfChanged(dir: string, reason: string): Promise<BackupInfo | null> {
+    return invoke('backup_snapshot_if_changed', { dir, reason });
+  }
+
+  migrateBackups(dir: string): Promise<number> {
+    return invoke('backup_migrate', { dir });
+  }
+
+  backupFile(dir: string, name: string, path: string): Promise<string | null> {
+    return invoke('backup_file', { dir, name, path });
   }
 
   listBackups(dir: string): Promise<BackupInfo[]> {

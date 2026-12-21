@@ -171,6 +171,22 @@ function blocks(nodes: JSONContent[] | undefined, input: DocxInput, ctx: Context
           }),
         );
       }
+      case 'taskList':
+        return (n.content ?? []).flatMap((item) =>
+          (item.content ?? []).flatMap((child, i) =>
+            child.type === 'paragraph' && i === 0
+              ? [
+                  new Paragraph({
+                    indent: { left: 360 * (ctx.level + 1) },
+                    children: [
+                      new TextRun({ text: item.attrs?.checked ? '☑ ' : '☐ ' }),
+                      ...runs(child.content, input, muted),
+                    ],
+                  }),
+                ]
+              : blocks([child], input, { ...ctx, level: ctx.level + 1 }),
+          ),
+        );
       case 'blockquote':
         return blocks(n.content, input, { ...ctx, quote: true });
       case 'codeBlock':

@@ -491,3 +491,34 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Checklists (1.0): "- [ ] task" in the file, a box to tick here. */
+.doc-text ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 4px;
+}
+.doc-text li[data-type='taskItem'] {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.doc-text li[data-type='taskItem'] > label {
+  flex: none;
+  user-select: none;
+  padding-top: 0.2em;
+}
+.doc-text li[data-type='taskItem'] > label input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.doc-text li[data-type='taskItem'] > div {
+  flex: 1;
+  min-width: 0;
+}
+.doc-text li[data-type='taskItem'][data-checked='true'] > div {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}

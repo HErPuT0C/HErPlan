@@ -23,7 +23,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import Image from '@tiptap/extension-image';
 import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import Heading from '@tiptap/extension-heading';
-import { ListItem } from '@tiptap/extension-list';
+import { ListItem, TaskItem, TaskList } from '@tiptap/extension-list';
 import Paragraph from '@tiptap/extension-paragraph';
 import StarterKit from '@tiptap/starter-kit';
 
@@ -606,6 +606,9 @@ export function documentExtensions(extra: AnyExtension[] = []): AnyExtension[] {
       listItem: false,
     }),
     KeptListItem,
+    // Checklists ("- [ ] task", "- [x] done"), since 1.0: agents write them and they were lost on save.
+    TaskList,
+    TaskItem.configure({ nested: true }),
     KeptParagraph,
     KeptHeading,
     SafeBold,
@@ -1002,6 +1005,9 @@ export function writeMarkdown(doc: JSONContent): Written {
       safeBlocks++;
       text = apart(serialize([block], true).replace(/^\n+/, ''));
     }
+    // 1.0: escapes and entities stay only where the text would read differently without them. Not in the safe
+    // form: it is rare, made of HTML, and each check of it takes long.
+    if (!safe) text = fewerEscapes(text, (t) => same(read(t).content ?? [], [block]));
     if (written.size > WRITTEN_LIMIT) written.clear();
     written.set(key, { text, safe });
     return text;
@@ -1035,6 +1041,165 @@ function headerRow(block: JSONContent): JSONContent {
       content: row.content?.map((cell) => ({ ...cell, type: i === 0 ? 'tableHeader' : 'tableCell' })),
     })),
   };
+}
+
+// ---------- escapes only where needed (1.0) ----------
+
+/**
+ * Escapes the writer may have put in: a backslash before a sign, the entities of TipTap ("&amp;", "&lt;",
+ * "&gt;") and the numeric entities of the safe form ("&#95;"). Agents and people search documents by the
+ * exact text ("rm_kel_1", "[есть]"), so an escape stays only when without it the text would read differently.
+ */
+const ESCAPE_RE = /\\([!-/:-@[-`{-~])|&(amp|lt|gt|quot);|&#(\d{2,3});/g;
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const isSign = (code: number) =>
+  (code >= 33 && code <= 47) ||
+  (code >= 58 && code <= 64) ||
+  (code >= 91 && code <= 96) ||
+  (code >= 123 && code <= 126);
+
+/** Ranges of code (inline code and fenced blocks), where a backslash or an entity is text, not an escape. */
+function codeRanges(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  const fence = /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[`~]*[ \t]*$|(?![\s\S]))/gm;
+  for (const m of text.matchAll(fence)) out.push([m.index, m.index + m[0].length]);
+  const inFence = (i: number) => out.some(([a, b]) => i >= a && i < b);
+  for (let i = 0; i < text.length; i++) {
+    if (inFence(i)) continue;
+    if (text[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (text[i] !== '`') continue;
+    let n = 1;
+    while (text[i + n] === '`') n++;
+    const run = '`'.repeat(n);
+    let j = text.indexOf(run, i + n);
+    while (j >= 0 && (text[j + n] === '`' || text[j - 1] === '`')) {
+      let k = j;
+      while (text[k] === '`') k++;
+      j = text.indexOf(run, k);
+    }
+    if (j < 0) {
+      i += n - 1;
+      continue;
+    }
+    out.push([i, j + n]);
+    i = j + n - 1;
+  }
+  return out;
+}
+
+/**
+ * Escapes that by the rules of Markdown change nothing where they stand: "_" inside a word, a lone "~", "[" or
+ * "]" where no link can form, a backslash before a letter, "&" before no entity, "<" before no tag. Taken out
+ * together in one try; the reading back still decides.
+ */
+function likelySafe(text: string, at: number, to: string, len: number): boolean {
+  const before = text[at - 1] ?? '\n';
+  const after = text[at + len] ?? '\n';
+  const word = (c: string) => /[\p{L}\p{N}]/u.test(c);
+  const count = (c: string) => text.split(c).length - 1;
+  switch (to) {
+    case '_':
+      return word(before) && word(after);
+    case '*':
+      return /\s/.test(before) && /\s/.test(after);
+    case '[':
+    case ']':
+      return !/\]\(|\]\[|\[\[|\]\]|\]:|!\[/.test(text);
+    case '~':
+      return count('~') === 1;
+    case '\\':
+      return !/[!-/:-@[-`{-~]/.test(after);
+    case '&':
+      return !/^#?[a-zA-Z0-9]+;/.test(text.slice(at + len));
+    case '<':
+      return !/[a-zA-Z/!?]/.test(after);
+    case '>':
+    case '#':
+      return before !== '\n' && !/^\s*$/.test(text.slice(text.lastIndexOf('\n', at - 1) + 1, at));
+    case '!':
+      return after !== '[';
+    default:
+      return false;
+  }
+}
+
+/** How many readings tidying one block may cost: beyond that the rest of its escapes stay. */
+const ESCAPE_BUDGET = 6;
+
+/**
+ * Takes out the escapes `ok` lets go: all at once first (the usual case), then the likely harmless ones, then
+ * halves of what is left, so a block with one needed escape costs a few readings rather than one per escape.
+ */
+export function fewerEscapes(text: string, ok: (text: string) => boolean): string {
+  const code = codeRanges(text);
+  const found = [...text.matchAll(ESCAPE_RE)]
+    .filter((m) => !code.some(([a, b]) => m.index >= a && m.index < b))
+    .map((m) => {
+      const to = m[1] ?? NAMED[m[2] ?? ''] ?? String.fromCharCode(Number(m[3]));
+      return { at: m.index, len: m[0].length, to };
+    })
+    .filter((c) => c.to.length === 1 && isSign(c.to.charCodeAt(0)));
+  if (!found.length) return text;
+  const removed = found.map(() => false);
+  const build = () => {
+    let out = '';
+    let at = 0;
+    found.forEach((c, i) => {
+      out += text.slice(at, c.at) + (removed[i] ? c.to : text.slice(c.at, c.at + c.len));
+      at = c.at + c.len;
+    });
+    return out + text.slice(at);
+  };
+  let budget = ESCAPE_BUDGET;
+  const tryRemoving = (which: number[]): boolean => {
+    if (!which.length || budget-- <= 0) return false;
+    which.forEach((i) => (removed[i] = true));
+    if (ok(build())) return true;
+    which.forEach((i) => (removed[i] = false));
+    return false;
+  };
+  const halves = (which: number[]): void => {
+    if (budget <= 0 || tryRemoving(which) || which.length === 1) return;
+    const mid = which.length >> 1;
+    halves(which.slice(0, mid));
+    halves(which.slice(mid));
+  };
+  const all = found.map((_, i) => i);
+  if (tryRemoving(all)) return build();
+  const safe = all.filter((i) => likelySafe(text, found[i].at, found[i].to, found[i].len));
+  if (safe.length && safe.length < all.length) tryRemoving(safe);
+  // What is left: one by one when few, otherwise by halves, within the budget.
+  const rest = all.filter((i) => !removed[i]);
+  if (rest.length <= 3) rest.forEach((i) => tryRemoving([i]));
+  else {
+    const mid = rest.length >> 1;
+    halves(rest.slice(0, mid));
+    halves(rest.slice(mid));
+  }
+  return build();
+}
+
+// ---------- pieces for keeping the source (documents/keep.ts) ----------
+
+/** Markdown → the blocks as read, before empty paragraphs are made empty. */
+export const readBlocks = (text: string): JSONContent[] => read(text).content ?? [];
+
+/** Two lists of blocks read as the same document. */
+export const sameBlocks = (a: JSONContent[], b: JSONContent[]) => same(a, b);
+
+/** One block as it is compared: blocks with the same key read as the same. */
+export const blockKey = (block: JSONContent) => JSON.stringify(canonicalBlocks([block]));
+
+/** The top-level pieces of a Markdown text as the reader cuts them ("space" for blank lines). */
+export function lexBlocks(text: string): { type: string; raw: string }[] {
+  const m = markdown() as unknown as { createLexer(): { lex(src: string): { type: string; raw?: string }[] } };
+  return m
+    .createLexer()
+    .lex(text)
+    .map((t) => ({ type: t.type, raw: t.raw ?? '' }));
 }
 
 /** For tests: is the text read back as this document. */

@@ -29,6 +29,11 @@ export interface AutosaverOptions {
   documentPaths?: Record<string, string>;
   /** Called before every flush: editors that hold typed text put it into the store. */
   beforeFlush?: () => void;
+  /**
+   * What each file holds on disk now, as read when the project opened (1.0): a file whose content would not
+   * change is not written, so its date stays and outside tools see no change.
+   */
+  diskTexts?: Iterable<[string, string]>;
   now?: () => number;
 }
 
@@ -38,6 +43,8 @@ export class Autosaver {
   readonly state: Atom<SaveState> = atom<SaveState>({ status: 'saved', lastSavedAt: null, error: null });
   private dirty = new Set<string>();
   private onDisk: Set<string>;
+  /** Content of files as HErPlan last read or wrote them, by path. */
+  private disk: Map<string, string>;
   /** Where each document is on disk now, by id. */
   private docPaths: Map<string, string>;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -45,17 +52,37 @@ export class Autosaver {
   private retryMs = 0;
   private unsubscribe: () => void;
   private disposed = false;
+  /** Told after every successful write (the lock file, the index, the seen hashes follow it). */
+  onWritten: ((writes: FileText[], deletes: string[]) => void) | null = null;
 
   constructor(
     private readonly store: Store<ProjectData>,
     private readonly options: AutosaverOptions,
   ) {
     this.onDisk = new Set(options.existingFiles);
+    this.disk = new Map(options.diskTexts ?? []);
     this.docPaths = new Map(Object.entries(options.documentPaths ?? {}));
     this.unsubscribe = store.onChange((e) => {
+      if (e.save === false) return;
       for (const patch of e.patches) this.markPath(patch.path);
       this.schedule();
     });
+  }
+
+  /** What HErPlan last read from or wrote to a file (null: unknown, or no such file). */
+  diskText(path: string): string | null {
+    return this.disk.get(path) ?? null;
+  }
+
+  /** A file was read or changed outside the autosaver (a file from outside taken in, 1.0). */
+  noteDisk(path: string, text: string | null): void {
+    if (text === null) this.disk.delete(path);
+    else this.disk.set(path, text);
+  }
+
+  /** Files with changes not yet written (paths, or "doc:<id>" for documents). */
+  get dirtyFiles(): ReadonlySet<string> {
+    return this.dirty;
   }
 
   get hasUnsavedChanges(): boolean {
@@ -139,6 +166,9 @@ export class Autosaver {
     // A file written for one document may be the old place of another (two documents swapped names).
     const written = new Set(writes.map((w) => w.path));
     for (let i = deletes.length - 1; i >= 0; i--) if (written.has(deletes[i])) deletes.splice(i, 1);
+    // A file that would get what it holds already is not written (1.0: its date stays).
+    for (let i = writes.length - 1; i >= 0; i--)
+      if (this.disk.get(writes[i].path) === writes[i].text) writes.splice(i, 1);
     if (writes.length === 0 && deletes.length === 0) {
       this.state.set((s) => ({ ...s, status: 'saved' }));
       return;
@@ -146,8 +176,15 @@ export class Autosaver {
     this.state.set((s) => ({ ...s, status: 'saving' }));
     try {
       await this.options.write(writes, deletes);
-      for (const w of writes) if (isCollectionFile(w.path)) this.onDisk.add(w.path);
-      for (const d of deletes) this.onDisk.delete(d);
+      for (const w of writes) {
+        if (isCollectionFile(w.path)) this.onDisk.add(w.path);
+        this.disk.set(w.path, w.text);
+      }
+      for (const d of deletes) {
+        this.onDisk.delete(d);
+        this.disk.delete(d);
+      }
+      this.onWritten?.(writes, deletes);
       for (const [id, at] of moves) {
         if (at) this.docPaths.set(id, at);
         else this.docPaths.delete(id);

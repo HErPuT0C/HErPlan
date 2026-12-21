@@ -358,6 +358,27 @@ export class MemoryPlatform implements Platform {
     this.save();
   }
 
+  private lockStarted = new Map<string, string>();
+
+  async lockProject(dir: string, state: { unsaved: boolean; watching: boolean }): Promise<void> {
+    this.requireProject(dir);
+    if (!this.lockStarted.has(dir)) this.lockStarted.set(dir, new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
+    const lock = {
+      pid: 1,
+      app: 'HErPlan web',
+      startedAt: this.lockStarted.get(dir),
+      unsaved: state.unsaved,
+      watching: state.watching,
+    };
+    // Kept with the next save, not saved by itself: no other program in the browser reads it.
+    this.fs.files[this.rel(dir, '.herplan/lock')] = `${JSON.stringify(lock, null, 2)}\n`;
+  }
+
+  async unlockProject(dir: string): Promise<void> {
+    this.lockStarted.delete(dir);
+    delete this.fs.files[this.rel(dir, '.herplan/lock')];
+  }
+
   async importFile(dir: string, source: string, destDir: string): Promise<string> {
     const content = this.fs.files[join(source)];
     if (content === undefined) fail('not-found', 'file not found', source);
@@ -519,7 +540,7 @@ export class MemoryPlatform implements Platform {
     this.save();
   }
 
-  async createBackup(dir: string, kind: BackupKind, label: string | null): Promise<BackupInfo> {
+  async createBackup(dir: string, kind: BackupKind, label: string | null, reason?: string): Promise<BackupInfo> {
     this.requireProject(dir);
     const now = new Date();
     const base = timestampName(now);
@@ -528,11 +549,39 @@ export class MemoryPlatform implements Platform {
     const archive = this.writeArchive(this.projectFiles(dir));
     this.fs.files[join(dir, 'backups', kind, `${name}.zip`)] = archive;
     const createdAt = now.toISOString().replace(/\.\d+Z$/, 'Z');
-    if (kind === 'manual') {
-      this.fs.files[join(dir, 'backups', 'manual', `${name}.json`)] = JSON.stringify({ label, createdAt });
-    }
+    this.fs.files[join(dir, 'backups', kind, `${name}.json`)] = JSON.stringify({ label, createdAt, reason });
     this.save();
-    return { kind, name, createdAt, size: archive.length, label: kind === 'manual' ? label : null };
+    return {
+      kind,
+      name,
+      createdAt,
+      size: archive.length,
+      label: kind === 'manual' ? label : null,
+      ...(reason ? { reason } : {}),
+    };
+  }
+
+  async snapshotIfChanged(dir: string, reason: string): Promise<BackupInfo | null> {
+    this.requireProject(dir);
+    const [newest] = await this.listBackups(dir);
+    const current = JSON.stringify(Object.entries(this.projectFiles(dir)).sort());
+    if (newest) {
+      const files = this.readArchive(join(dir, 'backups', newest.kind, `${newest.name}.zip`));
+      if (JSON.stringify(Object.entries(files).sort()) === current) return null;
+    }
+    return this.createBackup(dir, 'auto', null, reason);
+  }
+
+  async migrateBackups(): Promise<number> {
+    return 0;
+  }
+
+  async backupFile(dir: string, name: string, path: string): Promise<string | null> {
+    for (const kind of ['auto', 'manual'] as const) {
+      const zip = join(dir, 'backups', kind, `${name}.zip`);
+      if (zip in this.fs.files) return this.readArchive(zip)[path] ?? null;
+    }
+    fail('not-found', 'version not found', name);
   }
 
   async listBackups(dir: string): Promise<BackupInfo[]> {
@@ -543,24 +592,29 @@ export class MemoryPlatform implements Platform {
         if (!path.startsWith(prefix) || !path.endsWith('.zip')) continue;
         const name = path.slice(prefix.length, -'.zip'.length);
         let label: string | null = null;
+        let reason: string | undefined;
         let createdAt = name.replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})Z.*$/, '$1:$2:$3Z');
         const sidecar = this.fs.files[join(dir, 'backups', kind, `${name}.json`)];
         if (sidecar) {
-          const meta = JSON.parse(sidecar) as { label: string | null; createdAt: string };
-          label = meta.label;
+          const meta = JSON.parse(sidecar) as { label: string | null; createdAt: string; reason?: string };
+          label = kind === 'manual' ? meta.label : null;
           createdAt = meta.createdAt;
+          reason = meta.reason;
         }
-        out.push({ kind, name, createdAt, size: content.length, label });
+        out.push({ kind, name, createdAt, size: content.length, label, ...(reason ? { reason } : {}) });
       }
     }
-    return out.sort((a, b) => b.name.localeCompare(a.name));
+    return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
   }
 
   async pruneBackups(dir: string, keep: number | null): Promise<number> {
     if (keep === null) return 0;
     const autos = (await this.listBackups(dir)).filter((b) => b.kind === 'auto');
     const excess = autos.slice(keep);
-    for (const backup of excess) delete this.fs.files[join(dir, 'backups', 'auto', `${backup.name}.zip`)];
+    for (const backup of excess) {
+      delete this.fs.files[join(dir, 'backups', 'auto', `${backup.name}.zip`)];
+      delete this.fs.files[join(dir, 'backups', 'auto', `${backup.name}.json`)];
+    }
     this.save();
     return excess.length;
   }

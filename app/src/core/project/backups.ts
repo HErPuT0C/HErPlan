@@ -9,7 +9,8 @@ import type { ProjectData } from './types';
 export interface BackupSchedulerDeps {
   /** Writes pending autosave changes, so the copy holds the latest state. */
   flush: () => Promise<void>;
-  create: () => Promise<BackupInfo>;
+  /** `reason`: "interval" for the copy during work, "close" for the copy on closing (1.0). */
+  create: (reason: 'interval' | 'close') => Promise<BackupInfo>;
   prune: (keep: number | null) => Promise<number>;
   isActive: () => boolean;
   onError?: (error: unknown) => void;
@@ -28,8 +29,8 @@ export class BackupScheduler {
     private readonly store: Store<ProjectData>,
     private readonly deps: BackupSchedulerDeps,
   ) {
-    this.unsubscribe = store.onChange(() => {
-      this.changed = true;
+    this.unsubscribe = store.onChange((e) => {
+      if (e.save !== false) this.changed = true;
     });
     this.timer = setInterval(() => this.tick(), MINUTE);
   }
@@ -38,27 +39,28 @@ export class BackupScheduler {
     if (!this.deps.isActive()) return;
     this.workMinutes++;
     const { intervalMinutes } = this.store.getState().meta.settings.backups;
-    if (this.changed && this.workMinutes >= intervalMinutes) void this.backup().catch((e) => this.deps.onError?.(e));
+    if (this.changed && this.workMinutes >= intervalMinutes)
+      void this.backup('interval').catch((e) => this.deps.onError?.(e));
   }
 
   /** Makes an automatic copy now if anything changed since the last one; returns it, or null. */
   async backupIfChanged(): Promise<BackupInfo | null> {
-    return this.changed ? this.backup() : null;
+    return this.changed ? this.backup('close') : null;
   }
 
-  private backup(): Promise<BackupInfo | null> {
-    this.running ??= this.run().finally(() => {
+  private backup(reason: 'interval' | 'close'): Promise<BackupInfo | null> {
+    this.running ??= this.run(reason).finally(() => {
       this.running = null;
     });
     return this.running;
   }
 
-  private async run(): Promise<BackupInfo> {
+  private async run(reason: 'interval' | 'close'): Promise<BackupInfo> {
     this.changed = false;
     this.workMinutes = 0;
     try {
       await this.deps.flush();
-      const info = await this.deps.create();
+      const info = await this.deps.create(reason);
       const { keep } = this.store.getState().meta.settings.backups;
       await this.deps.prune(keep === 'all' ? null : keep);
       return info;

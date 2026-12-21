@@ -22,6 +22,8 @@ export interface ChangeEvent {
   label: string;
   patches: Patch[];
   source: 'do' | 'undo' | 'redo';
+  /** False: a change of what is shown only, not to be written to disk (see DispatchOptions.save). */
+  save?: boolean;
 }
 
 export interface DispatchOptions {
@@ -33,6 +35,11 @@ export interface DispatchOptions {
    * take back (a file renamed on disk: the references to it must stay with the file).
    */
   history?: boolean;
+  /**
+   * False: the change is not written to disk by itself (1.0, spec "ИИ-агенты" 3.2). For tidying done when a
+   * project opens or a file comes from outside: the files stay as they were until the object is really edited.
+   */
+  save?: boolean;
 }
 
 export class Store<S extends object> {
@@ -80,7 +87,7 @@ export class Store<S extends object> {
         options.mergeWindowMs ?? 1000,
       );
     }
-    this.emit({ label, patches, source: 'do' });
+    this.emit({ label, patches, source: 'do', ...(options.save === false ? { save: false } : {}) });
   }
 
   /** Runs several dispatches as one undo step. Nested transactions join the outer one. */

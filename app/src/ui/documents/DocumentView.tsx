@@ -43,12 +43,12 @@ import {
   refreshPictures,
   setImageDrawer,
   TEXT_COLORS,
-  writeMarkdown,
   type ImageDrawer,
   type LinkKind,
 } from '../../documents/markdown';
 import { documentsLinkingTo } from '../../documents/links';
 import { asDocument, docName, listDocuments, renameDocument, setBody } from '../../documents/model';
+import { writeKeeping } from '../../documents/keep';
 import { searchKey } from '../../canvas/ops';
 import { graphTitle } from '../../story/flow';
 import { listEntities } from '../../story/entities';
@@ -111,7 +111,8 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
   const save = (editor: Editor) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const out = writeMarkdown(editor.getJSON());
+    // 1.0: blocks that were not edited stay in the file as they were written (by an agent, by hand).
+    const out = writeKeeping(editor.getJSON(), written.current);
     if (!out.exact) console.warn('document written with a difference on reading back', id);
     if (out.text === written.current) return;
     written.current = out.text;

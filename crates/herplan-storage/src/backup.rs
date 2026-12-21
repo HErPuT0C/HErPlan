@@ -18,10 +18,10 @@ use crate::layout::{ensure_layout, require_project};
 use crate::model::{BackupInfo, BackupKind};
 use crate::paths::PROJECT_FILE;
 
-const BACKUPS_DIR: &str = "backups";
+pub(crate) const BACKUPS_DIR: &str = "backups";
 
 /// What a restore replaces. Everything else in the folder (the user's own files, `.git`) stays.
-const MANAGED_ROOTS: &[&str] = &[PROJECT_FILE, "data", "documents", "assets"];
+pub(crate) const MANAGED_ROOTS: &[&str] = &[PROJECT_FILE, "data", "documents", "assets"];
 
 /// Contents of `backups/manual/<name>.json`, in the documented key order.
 #[derive(Serialize, Deserialize)]
@@ -63,6 +63,7 @@ pub fn create_backup(dir: &Path, kind: BackupKind, label: Option<&str>) -> Resul
         created_at: now.iso(),
         size,
         label,
+        reason: None,
     })
 }
 
@@ -216,6 +217,7 @@ fn list_kind(dir: &Path, kind: BackupKind) -> Result<Vec<Listed>> {
                 created_at: utc.iso(),
                 size: meta.len(),
                 label,
+                reason: None,
             },
             order: (utc, seq, kind),
         });
@@ -231,8 +233,47 @@ fn read_label(sidecar: &Path) -> Option<String> {
         .label
 }
 
+/// A zip of HErPlan before 1.0, for moving it into the snapshot store: its path, time and label.
+pub(crate) fn legacy_zip(
+    dir: &Path,
+    kind: BackupKind,
+    name: &str,
+) -> Result<(PathBuf, String, Option<String>)> {
+    let (utc, _) = parse_name(name).ok_or_else(|| StorageError::invalid_path(name))?;
+    let folder = backup_dir(dir, kind);
+    let path = folder.join(format!("{name}.zip"));
+    if !path.is_file() {
+        return Err(StorageError::new(
+            crate::error::ErrorCode::NotFound,
+            "no such backup",
+            Some(&path),
+        ));
+    }
+    let label = match kind {
+        BackupKind::Auto => None,
+        BackupKind::Manual => read_label(&folder.join(format!("{name}.json"))),
+    };
+    Ok((path, utc.iso(), label))
+}
+
+/// Deletes a zip of HErPlan before 1.0 (and the label file of a manual one) once it is in the store; the
+/// empty `auto/` and `manual/` folders go too.
+pub(crate) fn delete_legacy_zip(dir: &Path, kind: BackupKind, name: &str) -> Result<()> {
+    let folder = backup_dir(dir, kind);
+    for file in [format!("{name}.zip"), format!("{name}.json")] {
+        let path = folder.join(file);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(StorageError::io(&e, &path)),
+        }
+    }
+    let _ = fs::remove_dir(&folder);
+    Ok(())
+}
+
 /// Fresh `.herplan/restore-<time>` and `.herplan/replaced-<time>` paths.
-fn work_dirs(cache: &Path) -> (PathBuf, PathBuf) {
+pub(crate) fn work_dirs(cache: &Path) -> (PathBuf, PathBuf) {
     let stamp = Utc::now().file_stamp();
     (1u32..)
         .map(|n| match n {
@@ -249,7 +290,7 @@ fn work_dirs(cache: &Path) -> (PathBuf, PathBuf) {
         .expect("some numbered name is free")
 }
 
-fn swap_roots(dir: &Path, restored: &Path, replaced: &Path) -> Result<()> {
+pub(crate) fn swap_roots(dir: &Path, restored: &Path, replaced: &Path) -> Result<()> {
     let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut step = |from: PathBuf, to: PathBuf| -> Result<()> {
         if fs::symlink_metadata(&from).is_ok() {

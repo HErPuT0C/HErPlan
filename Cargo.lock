@@ -1433,7 +1433,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "herplan"
-version = "0.9.1"
+version = "1.0.0"
 dependencies = [
  "herplan-storage",
  "os_info",
@@ -1446,10 +1446,12 @@ dependencies = [
 
 [[package]]
 name = "herplan-storage"
-version = "0.9.1"
+version = "1.0.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "trash",
  "zip",
