@@ -52,6 +52,12 @@ export interface BackupInfo {
   reason?: string;
 }
 
+/** A file that appeared, changed or went away in the project folder (1.0, changes from outside). */
+export interface FileChange {
+  path: string;
+  kind: 'created' | 'modified' | 'deleted';
+}
+
 export type ErrorCode =
   | 'disk-full'
   | 'not-found'
@@ -166,6 +172,16 @@ export interface Platform {
   restoreBackup(dir: string, kind: BackupKind, name: string, safetyLabel: string): Promise<BackupInfo>;
   /** The text of one file in a version; null when the version does not hold it. */
   backupFile(dir: string, name: string, path: string): Promise<string | null>;
+  /** Keeps texts in the snapshot store (versions seen before an outside change); returns their hashes. */
+  storeTexts(dir: string, texts: string[]): Promise<string[]>;
+  /** A text kept in the snapshot store. */
+  storedText(dir: string, hash: string): Promise<string>;
+  /**
+   * Looks at the project folder for changes made from outside (1.0): `onChange` gets the files that changed,
+   * once the folder has been quiet for a moment. Files HErPlan wrote itself are reported too; the caller
+   * compares contents. Returns the function that stops looking.
+   */
+  watchProject(dir: string, onChange: (changes: FileChange[]) => void): Promise<() => void>;
 
   exportZip(dir: string, target: string): Promise<void>;
   /** Writes an exported file (JSON for game engines) at a path picked in a save dialog. */

@@ -1,11 +1,21 @@
 // Desktop platform: Rust commands of app/src-tauri plus the official dialog and opener plugins.
 
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import type { AssetEntry, BackupInfo, BackupKind, FileText, PathStatus, Platform, ProjectSnapshot } from './types';
+import type {
+  AssetEntry,
+  BackupInfo,
+  BackupKind,
+  FileChange,
+  FileText,
+  PathStatus,
+  Platform,
+  ProjectSnapshot,
+} from './types';
 
 type Filters = { name: string; extensions: string[] }[];
 
@@ -151,6 +161,25 @@ export class TauriPlatform implements Platform {
 
   backupFile(dir: string, name: string, path: string): Promise<string | null> {
     return invoke('backup_file', { dir, name, path });
+  }
+
+  storeTexts(dir: string, texts: string[]): Promise<string[]> {
+    return invoke('backup_store_texts', { dir, texts });
+  }
+
+  storedText(dir: string, hash: string): Promise<string> {
+    return invoke('backup_object', { dir, hash });
+  }
+
+  async watchProject(dir: string, onChange: (changes: FileChange[]) => void): Promise<() => void> {
+    const stop = await listen<{ dir: string; changes: FileChange[] }>('project-files-changed', (e) => {
+      if (e.payload.dir === dir) onChange(e.payload.changes);
+    });
+    await invoke('watch_start', { dir });
+    return () => {
+      stop();
+      void invoke('watch_stop', { dir }).catch((e) => console.error('watch not stopped', e));
+    };
   }
 
   listBackups(dir: string): Promise<BackupInfo[]> {

@@ -164,3 +164,93 @@ test('an edit of one paragraph leaves the other blocks of the file byte for byte
   expect((await projectFiles(page))['documents/Заметки.md']).toBe(WINDOWS_DOC);
   expect(errors).toEqual([]);
 });
+
+/** Another program writes a file of the open project (the web build plays it). */
+async function writeOutside(page: Page, path: string, text: string | null) {
+  await page.evaluate(
+    ([p, t]) => {
+      const fs = JSON.parse(localStorage.getItem('herplan.web.fs.v1') ?? '{}') as { files: Files };
+      const meta = Object.keys(fs.files).find((k) => k.endsWith('/project.json'))!;
+      const dir = meta.slice(0, -'/project.json'.length);
+      const test = (
+        window as unknown as { herplanTest: { writeOutside: (d: string, p: string, t: string | null) => void } }
+      ).herplanTest;
+      test.writeOutside(dir, p as string, t);
+    },
+    [path, text] as const,
+  );
+}
+
+test('a file changed outside comes in by itself, is marked, shows its difference and rolls back (1.0, 4.1, 4.3)', async ({
+  page,
+}) => {
+  const { errors } = await openWithDocs(page);
+  await expect.poll(async () => (await projectFiles(page))['.herplan/migrations.json'] ?? '').toContain('escapes');
+  const original = (await projectFiles(page))['documents/Агент.md'];
+  await page.getByRole('button', { name: /Документы/ }).click();
+  const tree = page.getByRole('navigation', { name: 'Документы' });
+  await tree.getByRole('button', { name: 'Агент', exact: true }).click();
+  const text = page.getByLabel('Текст документа');
+  await expect(text).toContainText('Первый абзац');
+
+  // An agent rewrites a paragraph: the open document shows it without a question.
+  await writeOutside(page, 'documents/Агент.md', original.replace('Первый абзац', 'Абзац агента'));
+  await expect(text).toContainText('Абзац агента');
+  await expect(page.getByRole('button', { name: 'Изменено снаружи: 1' })).toBeVisible();
+  await expect(
+    tree.getByRole('button', { name: /^Агент/ }).getByRole('img', { name: 'Изменено снаружи' }),
+  ).toBeVisible();
+  // A document an agent made appears without being registered anywhere.
+  await writeOutside(page, 'documents/Мир/Келья.md', '# Келья\n\nНаписано агентом.\n');
+  await expect(tree.getByRole('button', { name: /^Келья/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Изменено снаружи: 2' })).toBeVisible();
+
+  // The difference, then back to the version seen before.
+  await page.getByRole('button', { name: 'Изменено снаружи: 2' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Изменено снаружи' });
+  const row = dialog.getByRole('listitem').filter({ hasText: 'Агент.md' });
+  await row.getByRole('button', { name: 'Разница' }).click();
+  const diff = dialog.getByRole('region', { name: 'Что изменилось в «Агент.md»' });
+  await expect(diff.locator('.diff-removed')).toContainText('Первый абзац');
+  await expect(diff.locator('.diff-added')).toContainText('Абзац агента');
+  await row.getByRole('button', { name: 'Откатить' }).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(1);
+  await expect.poll(async () => (await projectFiles(page))['documents/Агент.md']).toBe(original);
+  // The new document is accepted: the mark goes, the file stays.
+  await dialog.getByRole('button', { name: 'Принять', exact: true }).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Закрыть' }).last().click();
+  await expect(page.getByRole('button', { name: /Изменено снаружи/ })).toHaveCount(0);
+  await expect(text).toContainText('Первый абзац');
+  expect((await projectFiles(page))['documents/Мир/Келья.md']).toContain('Написано агентом');
+  expect(JSON.parse((await projectFiles(page))['.herplan/seen.json']).files).toEqual({});
+  expect(errors).toEqual([]);
+});
+
+test('a document changed here and outside at once: merged by blocks on request (1.0, 4.2)', async ({ page }) => {
+  const { errors } = await openWithDocs(page);
+  await expect.poll(async () => (await projectFiles(page))['.herplan/migrations.json'] ?? '').toContain('escapes');
+  const original = (await projectFiles(page))['documents/Агент.md'];
+  await page.getByRole('button', { name: /Документы/ }).click();
+  await page.getByRole('navigation', { name: 'Документы' }).getByRole('button', { name: 'Агент', exact: true }).click();
+  // Typed, not yet saved (autosave waits five seconds).
+  await page.getByLabel('Текст документа').getByText('Первый абзац').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Моя правка.');
+  await writeOutside(page, 'documents/Агент.md', original.replace('# Комната rm_kel_1', '# Комната rm_kel_1 (агент)'));
+  const dialog = page.getByRole('dialog', { name: 'Файл изменён и здесь, и снаружи' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Правки не пересекаются');
+  await dialog.getByRole('button', { name: 'Объединить' }).click();
+  await expect(page.getByLabel('Текст документа')).toContainText('(агент)');
+  await expect(page.getByLabel('Текст документа')).toContainText('Моя правка.');
+  await page.keyboard.press('Control+S');
+  await expect
+    .poll(async () => (await projectFiles(page))['documents/Агент.md'])
+    .toBe(
+      original
+        .replace('# Комната rm_kel_1', '# Комната rm_kel_1 (агент)')
+        .replace('~5 минут.', '~5 минут. Моя правка.'),
+    );
+  expect(errors).toEqual([]);
+});

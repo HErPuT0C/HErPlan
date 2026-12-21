@@ -28,6 +28,7 @@ import {
   deleteForever,
   docFolder,
   docName,
+  documentFilePath,
   documentFolders,
   listDocuments,
   moveDocument,
@@ -46,6 +47,7 @@ import {
 } from '../../documents/templates';
 import { formatDate, getLocale, t } from '../../i18n';
 import type { OpenProject } from '../../state/project';
+import { useOutsideMarks } from '../project/OutsideDialog';
 import { Button, EmptyState, IconButton, Menu, toast, type MenuEntry } from '../components';
 import { PromptDialog, type PromptRequest } from '../canvas/PromptDialog';
 import { usePointerDrag } from '../usePointerDrag';
@@ -67,6 +69,7 @@ export function DocumentsEditor({
 }) {
   useEmbedLookup(project);
   const { store, readOnly } = project;
+  const marks = useOutsideMarks(project);
   const documents = useStore(store, (s) => s.documents);
   const documentMeta = useStore(store, (s) => s.documentMeta);
   const live = useMemo(() => listDocuments({ documents }), [documents]);
@@ -290,6 +293,9 @@ export function DocumentsEditor({
     >
       <FileText size={14} aria-hidden="true" />
       <span className="docs-item-name">{docName(d.path)}</span>
+      {marks[documentFilePath(d)] && (
+        <span className="outside-mark" role="img" title={t('outside.mark')} aria-label={t('outside.mark')} />
+      )}
     </button>
   );
 

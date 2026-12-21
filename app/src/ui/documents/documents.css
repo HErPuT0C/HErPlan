@@ -522,3 +522,13 @@
   color: var(--text-muted);
   text-decoration: line-through;
 }
+
+/* 1.0: a document changed by another program, not yet looked at. */
+.outside-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--warning, #e8a33d);
+}

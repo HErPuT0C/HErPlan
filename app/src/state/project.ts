@@ -18,6 +18,7 @@ import { applyStamps, editStamps } from '../story/transfer';
 import { platform, isPlatformError, type PlatformError, type ProjectSnapshot } from '../platform';
 import { settings, updateSettings, withRecent } from './settings';
 import { ProjectLock } from './lock';
+import { OutsideChanges } from './outside';
 
 export interface OpenProject {
   dir: string;
@@ -29,6 +30,8 @@ export interface OpenProject {
   issues: LoadIssue[];
   /** ".herplan/lock" while the project is open (1.0); null when read-only. */
   lock: ProjectLock | null;
+  /** Changes made to the files from outside (1.0); null when read-only. */
+  outside: OutsideChanges | null;
 }
 
 export type OpenFailure =
@@ -115,6 +118,8 @@ export async function openProject(dir: string): Promise<OpenResult> {
   }
 
   const lock = saver && new ProjectLock(dir, saver);
+  const outside = saver && new OutsideChanges(dir, store, saver, lock);
+  void outside?.start().catch((e) => console.error('the folder is not watched', e));
   const project: OpenProject = {
     dir,
     store,
@@ -123,6 +128,7 @@ export async function openProject(dir: string): Promise<OpenResult> {
     readOnly: result.readOnly,
     issues: result.issues,
     lock,
+    outside,
   };
   rememberRecent(project);
   currentProject.set(project);
@@ -208,6 +214,7 @@ export function rememberRecent(project: OpenProject): void {
 export async function closeProject({ discard = false } = {}): Promise<void> {
   const project = currentProject.get();
   if (!project) return;
+  project.outside?.stop();
   if (!discard) {
     await project.saver?.flush();
     await project.backups?.backupIfChanged().catch((e) => console.error('closing backup failed', e));

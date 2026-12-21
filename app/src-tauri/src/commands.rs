@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use herplan_storage::{
     self as storage, AssetEntry, BackupInfo, BackupKind, ErrorCode, FileText, PathStatus,
@@ -14,7 +15,7 @@ use herplan_storage::{
 };
 use percent_encoding::percent_decode_str;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::portable;
@@ -395,6 +396,79 @@ pub async fn backup_restore(
         }
     })
     .await
+}
+
+/// Keeps texts (versions of files the owner has seen before an outside change) in the snapshot store; returns
+/// their hashes in order (1.0, spec 4.3).
+#[tauri::command]
+pub async fn backup_store_texts(dir: String, texts: Vec<String>) -> CommandResult<Vec<String>> {
+    let dir = absolute(&dir)?;
+    blocking(move || {
+        let bytes: Vec<Vec<u8>> = texts.into_iter().map(String::into_bytes).collect();
+        storage::store_objects(&dir, &bytes)
+    })
+    .await
+}
+
+/// A text kept in the snapshot store by its hash.
+#[tauri::command]
+pub async fn backup_object(dir: String, hash: String) -> CommandResult<String> {
+    let dir = absolute(&dir)?;
+    blocking(move || {
+        storage::stored_object(&dir, &hash).map(|b| String::from_utf8_lossy(&b).into_owned())
+    })
+    .await
+}
+
+/// Watched project folders and the flag that stops each watch.
+static WATCHES: Mutex<Option<HashMap<PathBuf, Arc<AtomicBool>>>> = Mutex::new(None);
+
+/// Starts looking at a project folder for changes made from outside (1.0, spec 4.1). Changes are sent to the
+/// window as "project-files-changed" once the folder has been quiet for a moment.
+#[tauri::command]
+pub fn watch_start(app: AppHandle, dir: String) -> CommandResult<()> {
+    let path = absolute(&dir)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut watches = WATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+        let watches = watches.get_or_insert_with(HashMap::new);
+        if let Some(old) = watches.insert(path.clone(), stop.clone()) {
+            old.store(true, Ordering::Relaxed);
+        }
+    }
+    std::thread::spawn(move || {
+        let mut before = storage::folder_state(&path);
+        let mut gather = storage::ChangeGatherer::default();
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let now = storage::folder_state(&path);
+            let changes = storage::folder_changes(&before, &now);
+            before = now;
+            if let Some(changes) = gather.take(changes) {
+                let _ = app.emit(
+                    "project-files-changed",
+                    storage::FolderChanges {
+                        dir: dir.clone(),
+                        changes,
+                    },
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn watch_stop(dir: String) -> CommandResult<()> {
+    let path = absolute(&dir)?;
+    let mut watches = WATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(stop) = watches.as_mut().and_then(|w| w.remove(&path)) {
+        stop.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// The text of one file in a version (to show what changed outside, to take one file back); null when the

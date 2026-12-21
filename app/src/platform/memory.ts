@@ -4,6 +4,7 @@
 
 import { baseName, normalizeProjectPath } from './paths';
 import type {
+  FileChange,
   AssetEntry,
   BackupInfo,
   BackupKind,
@@ -48,6 +49,11 @@ interface FsState {
 interface Archive {
   'herplan-web-archive': 1;
   files: Record<string, string>;
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function fail(code: PlatformError['code'], message: string, path: string | null = null): never {
@@ -136,6 +142,49 @@ export class MemoryPlatform implements Platform {
 
   constructor(private readonly persist = true) {
     this.fs = this.load();
+    // End-to-end tests play an agent that writes into the project folder (1.0).
+    if (persist && typeof window !== 'undefined') {
+      (window as unknown as { herplanTest?: unknown }).herplanTest = {
+        writeOutside: (dir: string, path: string, text: string | null) => this.writeOutside(dir, path, text),
+      };
+    }
+  }
+
+  private watchers = new Map<string, Set<(changes: FileChange[]) => void>>();
+
+  /** A file of a project written by another program (tests): watchers hear of it a moment later. */
+  writeOutside(dir: string, path: string, text: string | null): void {
+    const full = this.rel(dir, path);
+    const kind = text === null ? 'deleted' : full in this.fs.files ? 'modified' : 'created';
+    if (text === null) delete this.fs.files[full];
+    else this.fs.files[full] = text;
+    this.save();
+    setTimeout(() => this.watchers.get(join(dir))?.forEach((w) => w([{ path, kind }])), 50);
+  }
+
+  async watchProject(dir: string, onChange: (changes: FileChange[]) => void): Promise<() => void> {
+    const key = join(dir);
+    const set = this.watchers.get(key) ?? new Set();
+    set.add(onChange);
+    this.watchers.set(key, set);
+    return () => set.delete(onChange);
+  }
+
+  async storeTexts(dir: string, texts: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const text of texts) {
+      const hash = await sha256(text);
+      this.fs.files[this.rel(dir, `.herplan/objects/${hash}`)] ??= text;
+      out.push(hash);
+    }
+    this.save();
+    return out;
+  }
+
+  async storedText(dir: string, hash: string): Promise<string> {
+    const text = this.fs.files[this.rel(dir, `.herplan/objects/${hash}`)];
+    if (text === undefined) fail('not-found', 'no such stored text', hash);
+    return text;
   }
 
   private load(): FsState {

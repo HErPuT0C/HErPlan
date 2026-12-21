@@ -80,6 +80,69 @@ export class Autosaver {
     else this.disk.set(path, text);
   }
 
+  /** Every text file of the project as HErPlan last read or wrote it. */
+  get diskFiles(): ReadonlyMap<string, string> {
+    return this.disk;
+  }
+
+  /** The file of each document now, by id. */
+  get documentFiles(): ReadonlyMap<string, string> {
+    return this.docPaths;
+  }
+
+  /** The id of the document written to a file, if any. */
+  documentAt(path: string): string | null {
+    for (const [id, at] of this.docPaths) if (at === path) return id;
+    return null;
+  }
+
+  /** True when a file has changes in HErPlan not yet written (1.0: a change outside then is a conflict). */
+  hasUnsaved(path: string): boolean {
+    if (this.dirty.has(path)) return true;
+    const id = this.documentAt(path);
+    return id !== null && this.dirty.has(`${DOC_PREFIX}${id}`);
+  }
+
+  /** The changes of a file in HErPlan are dropped (the outside version was taken instead). */
+  forget(path: string): void {
+    this.dirty.delete(path);
+    const id = this.documentAt(path);
+    if (id !== null) this.dirty.delete(`${DOC_PREFIX}${id}`);
+    if (this.dirty.size === 0 && !this.running && this.state.get().status === 'pending') {
+      this.state.set((st) => ({ ...st, status: 'saved' }));
+    }
+  }
+
+  /** A file is written with the next save whatever HErPlan knows of the disk (the owner kept their version). */
+  touch(path: string): void {
+    const id = this.documentAt(path);
+    this.dirty.add(id !== null ? `${DOC_PREFIX}${id}` : path);
+    this.schedule();
+  }
+
+  /** Files changed outside were taken into the project: they are known as they are on disk now. */
+  acceptOutside(
+    files: readonly { path: string; text: string | null }[],
+    documents: ReadonlyMap<string, string | null>,
+  ): void {
+    for (const f of files) {
+      this.noteDisk(f.path, f.text);
+      if (isCollectionFile(f.path)) {
+        if (f.text === null) this.onDisk.delete(f.path);
+        else this.onDisk.add(f.path);
+      }
+    }
+    for (const [id, at] of documents) {
+      if (at) this.docPaths.set(id, at);
+      else this.docPaths.delete(id);
+    }
+  }
+
+  /** Resolves when no write is running. */
+  async whenIdle(): Promise<void> {
+    while (this.running) await this.running.catch(() => undefined);
+  }
+
   /** Files with changes not yet written (paths, or "doc:<id>" for documents). */
   get dirtyFiles(): ReadonlySet<string> {
     return this.dirty;

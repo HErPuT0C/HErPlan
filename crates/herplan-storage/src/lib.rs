@@ -24,6 +24,7 @@ mod settings;
 mod snapshot;
 mod store;
 mod walk;
+mod watch;
 mod write;
 
 pub use archive::{export_bytes, export_files, export_text, export_zip, import_folder, import_zip};
@@ -55,5 +56,9 @@ pub use store::{
     create_snapshot, is_snapshot, list_snapshots, migrate_zip, migrate_zips, prune_snapshots,
     restore_snapshot, snapshot_file, snapshot_if_changed, store_dir, store_objects, stored_object,
     SnapshotEntry,
+};
+pub use watch::{
+    folder_changes, folder_state, ChangeGatherer, ChangeKind, FileChange, FolderChanges,
+    FolderState,
 };
 pub use write::{import_file, write_project};

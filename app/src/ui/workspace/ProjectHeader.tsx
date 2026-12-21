@@ -18,6 +18,7 @@ import type { OpenProject } from '../../state/project';
 import { IconButton, toast, useContextMenu } from '../components';
 import { errorText } from '../errors';
 import { Cover } from '../project/Cover';
+import { OutsideButton } from '../project/OutsideDialog';
 import { IMAGE_FILTERS } from '../start/filters';
 import { SaveStatus } from './SaveStatus';
 
@@ -111,6 +112,7 @@ export function ProjectHeader({ project, onSearch, onHistory, onExport, onSettin
           disabled={!canRedo || project.readOnly}
           onClick={() => store.redo()}
         />
+        <OutsideButton project={project} />
         <span className="toolbar-sep" />
         <IconButton label={t('search.open')} icon={<Search size={18} />} onClick={onSearch} data-tour="search" />
         <IconButton
