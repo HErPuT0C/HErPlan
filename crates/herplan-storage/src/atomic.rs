@@ -116,8 +116,11 @@ fn remove_temp_files(dir: &Path, recursive: bool) -> io::Result<usize> {
         let file_type = entry.file_type()?;
         if recursive && file_type.is_dir() {
             removed += remove_temp_files(&entry.path(), true)?;
-        } else if file_type.is_file() && is_temp_name(&entry.file_name().to_string_lossy()) {
-            fs::remove_file(entry.path())?;
+        } else if file_type.is_file()
+            && is_temp_name(&entry.file_name().to_string_lossy())
+            // One held by another program stays until the next time; the others still go.
+            && fs::remove_file(entry.path()).is_ok()
+        {
             removed += 1;
         }
     }

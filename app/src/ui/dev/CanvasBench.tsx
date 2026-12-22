@@ -53,6 +53,7 @@ function benchProject(nodes: number): OpenProject {
     lock: null,
     outside: null,
     agents: null,
+    oldBackups: null,
   };
 }
 

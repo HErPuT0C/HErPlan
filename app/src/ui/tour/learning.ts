@@ -1,7 +1,7 @@
 // Starting the tutorial project and the tour from the start screen and from the settings (0.7).
 
 import { t } from '../../i18n';
-import { closeProject, currentProject } from '../../state/project';
+import { closeProject, currentProject, OpenSuperseded } from '../../state/project';
 import { updateSettings } from '../../state/settings';
 import { startTour } from '../../state/tour';
 import { openTutorial } from '../../state/tutorial';
@@ -17,6 +17,8 @@ export async function openTutorialProject(withTour: boolean): Promise<boolean> {
     else updateSettings((s) => ({ ...s, tourSeen: true }));
     return true;
   } catch (e) {
+    // Another project was opened meanwhile: that is what the person wants now.
+    if (e instanceof OpenSuperseded) return false;
     toast({ kind: 'error', text: t('learning.failed', { reason: errorText(e) }) });
     return false;
   }

@@ -20,6 +20,7 @@ import { settings, updateSettings, withRecent } from './settings';
 import { ProjectLock } from './lock';
 import { OutsideChanges } from './outside';
 import { AgentFiles } from './agentFiles';
+import { OldBackups } from './oldBackups';
 
 export interface OpenProject {
   dir: string;
@@ -35,10 +36,16 @@ export interface OpenProject {
   outside: OutsideChanges | null;
   /** AGENTS.md, .herplan/FORMAT.md, the schemas and .herplan/index.json (1.0); null when read-only. */
   agents: AgentFiles | null;
+  /** Moves the zips of versions before 1.0 into the snapshot store (1.0.1); null when read-only. */
+  oldBackups: OldBackups | null;
 }
 
 export type OpenFailure =
   | { kind: 'platform'; error: PlatformError }
+  /** Something in the project HErPlan did not expect (1.0.1): `reason` is the technical detail. */
+  | { kind: 'unexpected'; reason: string }
+  /** Another project was opened meanwhile (1.0.1): nothing to tell. */
+  | { kind: 'superseded' }
   | { kind: 'project-json-damaged' | 'not-herplan'; issues: LoadIssue[] }
   | { kind: 'no-migration'; from: number };
 
@@ -46,37 +53,81 @@ export type OpenResult = { ok: true; project: OpenProject } | { ok: false; dir: 
 
 export const currentProject = atom<OpenProject | null>(null);
 
-function toPlatformError(e: unknown): PlatformError {
-  return isPlatformError(e) ? e : { code: 'io', message: String(e), path: null };
+/** What takes time while a project opens: its files, the copy made first, the documents rewritten once. */
+export type OpenStep = 'read' | 'copy' | 'tidy';
+
+/** The project being opened and what is done now (1.0.1), for the start screen; null: none. */
+export const openingProject = atom<{ dir: string; step: OpenStep } | null>(null);
+
+/** Counts the projects asked for: the last one opens, an earlier one still being read gives way (1.0.1). */
+let asked = 0;
+
+/** Thrown by `openOrThrow` when another project was opened meanwhile. */
+export class OpenSuperseded extends Error {}
+
+/**
+ * Opens a project, closing the open one. Any problem comes back as a failure to show, whatever went wrong. While
+ * a project is still opening another one can be asked for: that one opens, and this call ends as superseded.
+ */
+export async function openProject(dir: string): Promise<OpenResult> {
+  const turn = ++asked;
+  const superseded = () => turn !== asked;
+  const step = (name: OpenStep) => {
+    if (!superseded()) openingProject.set({ dir, step: name });
+  };
+  try {
+    return await open(dir, step, superseded);
+  } catch (e) {
+    if (superseded()) return { ok: false, dir, failure: { kind: 'superseded' } };
+    if (isPlatformError(e)) return { ok: false, dir, failure: { kind: 'platform', error: e } };
+    console.error('the project was not opened', e);
+    return { ok: false, dir, failure: { kind: 'unexpected', reason: e instanceof Error ? e.message : String(e) } };
+  } finally {
+    if (!superseded()) openingProject.set(null);
+  }
 }
 
-export async function openProject(dir: string): Promise<OpenResult> {
-  try {
-    await closeProject();
-  } catch (e) {
-    return { ok: false, dir, failure: { kind: 'platform', error: toPlatformError(e) } };
+async function open(dir: string, step: (name: OpenStep) => void, superseded: () => boolean): Promise<OpenResult> {
+  const gaveWay: OpenResult = { ok: false, dir, failure: { kind: 'superseded' } };
+  await closeProject();
+  if (superseded()) return gaveWay;
+  step('read');
+  let snapshot = await platform().readProject(dir);
+  if (superseded()) return gaveWay;
+  const version = readFormatVersion(snapshot);
+  const writable = version === null || version <= FORMAT_VERSION;
+  // 1.0: what changed while HErPlan was closed (agents, git, a text editor) gets into a snapshot before
+  // anything else happens.
+  if (writable) {
+    step('copy');
+    await platform()
+      .snapshotIfChanged(dir, 'start')
+      .catch((e) => console.error('start snapshot failed', e));
+    if (superseded()) return gaveWay;
   }
-  let snapshot: ProjectSnapshot;
-  try {
+  if (version !== null && version < FORMAT_VERSION) {
+    const plan = planMigrations(version);
+    if (!plan) return { ok: false, dir, failure: { kind: 'no-migration', from: version } };
+    // A labelled version first, so the project can go back if the migration goes wrong.
+    await platform().createBackup(dir, 'manual', t('migration.backupLabel', { version: FORMAT_VERSION }));
+    const { writes, deletes } = applyMigrations(snapshot, plan);
+    await platform().writeProject(dir, writes, deletes);
     snapshot = await platform().readProject(dir);
-    const version = readFormatVersion(snapshot);
-    const writable = version === null || version <= FORMAT_VERSION;
-    // 1.0: zips of earlier versions move into the snapshot store, and what changed while HErPlan was closed
-    // (agents, git, a text editor) gets into a snapshot before anything else happens.
-    if (writable) await snapshotOnStart(dir);
-    if (version !== null && version < FORMAT_VERSION) {
-      const plan = planMigrations(version);
-      if (!plan) return { ok: false, dir, failure: { kind: 'no-migration', from: version } };
-      // A labelled version first, so the project can go back if the migration goes wrong.
-      await platform().createBackup(dir, 'manual', t('migration.backupLabel', { version: FORMAT_VERSION }));
-      const { writes, deletes } = applyMigrations(snapshot, plan);
-      await platform().writeProject(dir, writes, deletes);
-      snapshot = await platform().readProject(dir);
-    }
-    if (writable && (await tidyEscapesOnce(dir, snapshot))) snapshot = await platform().readProject(dir);
-  } catch (e) {
-    return { ok: false, dir, failure: { kind: 'platform', error: toPlatformError(e) } };
+    if (superseded()) return gaveWay;
   }
+  if (writable) {
+    step('tidy');
+    // The documents read as well without it: when it fails, the project opens and it is tried the next time.
+    // Some may have been written by then, so the files are read again.
+    const tidied = await tidyEscapesOnce(dir, snapshot, superseded).catch((e) => {
+      console.error('documents were not tidied', e);
+      return true;
+    });
+    if (superseded()) return gaveWay;
+    if (tidied) snapshot = await platform().readProject(dir);
+    if (superseded()) return gaveWay;
+  }
+  // From here to the end nothing is waited for: the project is open, or it is not.
   const result = loadProject(snapshot);
   if (!result.ok) return { ok: false, dir, failure: { kind: result.reason, issues: result.issues } };
 
@@ -109,14 +160,19 @@ export async function openProject(dir: string): Promise<OpenResult> {
     // and before the edit times are kept: tidying is not an edit of the conversation.
     // 0.8.5: cards of dialogues and choices as tall as their lines wrap.
     // 1.0: shown tidied, written only with a real edit of the object (opening a project changes no file).
-    store.dispatch(
-      'tidy',
-      (d) => {
-        tidyProject(d as ProjectData);
-        refitCards(d as ProjectData);
-      },
-      { history: false, save: false },
-    );
+    try {
+      store.dispatch(
+        'tidy',
+        (d) => {
+          tidyProject(d as ProjectData);
+          refitCards(d as ProjectData);
+        },
+        { history: false, save: false },
+      );
+    } catch (e) {
+      // Looks only: a node nobody expected must not keep the whole project from opening (1.0.1).
+      console.error('the graphs were not tidied', e);
+    }
     stampEdits(store);
   }
 
@@ -125,6 +181,8 @@ export async function openProject(dir: string): Promise<OpenResult> {
   void outside?.start().catch((e) => console.error('the folder is not watched', e));
   const agents = saver && new AgentFiles(dir, store, outside);
   void agents?.start().catch((e) => console.error('the files for agents were not written', e));
+  const oldBackups = saver && new OldBackups(dir);
+  void oldBackups?.start().catch((e) => console.error('old copies were not moved', e));
   const project: OpenProject = {
     dir,
     store,
@@ -135,30 +193,23 @@ export async function openProject(dir: string): Promise<OpenResult> {
     lock,
     outside,
     agents,
+    oldBackups,
   };
   rememberRecent(project);
   currentProject.set(project);
   return { ok: true, project };
 }
 
-async function snapshotOnStart(dir: string): Promise<void> {
-  try {
-    await platform().migrateBackups(dir);
-    await platform().snapshotIfChanged(dir, 'start');
-  } catch (e) {
-    console.error('start snapshot failed', e);
-  }
-}
-
 /** The one-time cleanup of needless escapes in documents (core/project/tidyDocs.ts); true if files changed. */
-async function tidyEscapesOnce(dir: string, snapshot: ProjectSnapshot): Promise<boolean> {
+async function tidyEscapesOnce(dir: string, snapshot: ProjectSnapshot, cancelled: () => boolean): Promise<boolean> {
   const done = readMigrations(
     await platform()
       .readProjectFile(dir, MIGRATIONS_FILE)
       .catch(() => null),
   );
   if (done.escapes) return false;
-  const writes = tidyDocumentTexts(snapshot.files);
+  const writes = await tidyDocumentTexts(snapshot.files, cancelled);
+  if (!writes) return false;
   if (writes.length) await platform().snapshotIfChanged(dir, 'migration');
   const mark = {
     path: MIGRATIONS_FILE,
@@ -196,7 +247,10 @@ function stampEdits(store: Store<ProjectData>): void {
 export async function openOrThrow(dir: string): Promise<OpenProject> {
   const result = await openProject(dir);
   if (result.ok) return result.project;
-  throw result.failure.kind === 'platform' ? result.failure.error : new Error(result.failure.kind);
+  const { failure } = result;
+  if (failure.kind === 'superseded') throw new OpenSuperseded();
+  if (failure.kind === 'unexpected') throw new Error(failure.reason);
+  throw failure.kind === 'platform' ? failure.error : new Error(failure.kind);
 }
 
 export function rememberRecent(project: OpenProject): void {
@@ -221,6 +275,7 @@ export async function closeProject({ discard = false } = {}): Promise<void> {
   const project = currentProject.get();
   if (!project) return;
   project.outside?.stop();
+  project.oldBackups?.stop();
   if (discard) await project.agents?.stop(false);
   else {
     await project.saver?.flush();

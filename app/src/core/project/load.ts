@@ -98,6 +98,29 @@ function isPositiveInt(value: unknown): value is number {
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
+/** A number or yes/no written where a text belongs is that text; anything else is an empty one. */
+const textOf = (v: unknown) =>
+  typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+
+/**
+ * Lines, options and marks of a node written by hand or by an agent (1.0.1). Cards are measured when a project
+ * opens, and one line without a text kept the whole project from opening. What is well formed stays as it is.
+ */
+function normalizeNodeParts(node: JsonObject): JsonObject {
+  const out = { ...node };
+  for (const key of node.kind === 'dialogue' ? ['lines'] : node.kind === 'choice' ? ['options'] : []) {
+    if (out[key] === undefined) continue;
+    const parts = Array.isArray(out[key]) ? out[key].filter(isObject) : [];
+    out[key] = parts.map((p) => (typeof p.text === 'string' ? p : { ...p, text: textOf(p.text) }));
+  }
+  if (out.marks !== undefined) {
+    out.marks = (Array.isArray(out.marks) ? out.marks.filter(isObject) : [])
+      .filter((m) => isObject(m.anchor))
+      .map((m) => ((m.device === 'style' || m.device === 'cue') && !isObject(m.props) ? { ...m, props: {} } : m));
+  }
+  return out;
+}
+
 /**
  * A graph edited by hand may miss arrays or coordinates. Fill what the canvas needs; drop edges and
  * nodes without the parts that make them one (no id, no ends), since they cannot be drawn or linked.
@@ -107,7 +130,7 @@ export function normalizeGraph(raw: JsonObject): JsonObject {
   const nodes = list(raw.nodes)
     .filter((n) => typeof n.id === 'string')
     .map((n) => ({
-      ...n,
+      ...normalizeNodeParts(n),
       kind: typeof n.kind === 'string' ? n.kind : 'node',
       title: typeof n.title === 'string' ? n.title : '',
       x: num(n.x, 0),

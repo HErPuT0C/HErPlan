@@ -296,3 +296,15 @@ p {
   font-size: 12px;
   resize: vertical;
 }
+
+/* In place of what could not be drawn (ErrorBoundary). */
+.crashed {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--space-6);
+  overflow: auto;
+}
+.crashed code {
+  overflow-wrap: anywhere;
+}

@@ -156,8 +156,12 @@ export class TauriPlatform implements Platform {
     return invoke('backup_snapshot_if_changed', { dir, reason });
   }
 
-  migrateBackups(dir: string): Promise<number> {
-    return invoke('backup_migrate', { dir });
+  legacyBackups(dir: string): Promise<BackupInfo[]> {
+    return invoke('backup_legacy_list', { dir });
+  }
+
+  migrateBackup(dir: string, kind: BackupKind, name: string): Promise<BackupInfo> {
+    return invoke('backup_migrate', { dir, kind, name });
   }
 
   backupFile(dir: string, name: string, path: string): Promise<string | null> {

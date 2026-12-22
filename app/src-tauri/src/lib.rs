@@ -46,6 +46,7 @@ pub fn run() {
             commands::backup_prune,
             commands::backup_restore,
             commands::backup_snapshot_if_changed,
+            commands::backup_legacy_list,
             commands::backup_migrate,
             commands::backup_file,
             commands::backup_store_texts,

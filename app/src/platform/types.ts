@@ -168,8 +168,10 @@ export interface Platform {
   createBackup(dir: string, kind: BackupKind, label: string | null, reason?: string): Promise<BackupInfo>;
   /** An automatic snapshot only if the files differ from the newest one (on start, before an outside change). */
   snapshotIfChanged(dir: string, reason: string): Promise<BackupInfo | null>;
-  /** Moves zips of HErPlan before 1.0 into the store; returns how many. */
-  migrateBackups(dir: string): Promise<number>;
+  /** Zips of HErPlan before 1.0 not yet moved into the store, newest first. */
+  legacyBackups(dir: string): Promise<BackupInfo[]>;
+  /** Moves one such zip into the store, with its time and label. */
+  migrateBackup(dir: string, kind: BackupKind, name: string): Promise<BackupInfo>;
   listBackups(dir: string): Promise<BackupInfo[]>;
   /**
    * Deletes automatic snapshots beyond the newest `keep`, except the newest of each of the last 30 days and of
