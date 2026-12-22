@@ -3,6 +3,7 @@ import { drawEn } from './draw.en';
 import { storyEn } from './story.en';
 import { dialogueEn } from './dialogue.en';
 import { agentsEn } from './agents.en';
+import { collabEn } from './collab.en';
 import { docsEn } from './docs.en';
 import { worldEn } from './world.en';
 
@@ -687,6 +688,7 @@ export const en: Record<MessageKey, string> = {
   ...worldEn,
   ...docsEn,
   ...agentsEn,
+  ...collabEn,
   ...dialogueEn,
   ...drawEn,
 };

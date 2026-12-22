@@ -609,3 +609,27 @@
   color: var(--text-muted);
   font-size: var(--fs-sm, 13px);
 }
+
+/* Decisions about a section and about the document (1.0). */
+.doc-decisions-mark {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font: 500 11px/18px var(--font-ui);
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+}
+.doc-decisions-mark:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.doc-decisions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}

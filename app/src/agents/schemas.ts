@@ -29,6 +29,18 @@ const ref = open(
   ['kind', 'id'],
 );
 
+/** A link of a question, a decision or a task (1.0): to a document and its section, a graph, a node… */
+const collabLink = open(
+  {
+    kind: { enum: ['document', 'graph', 'node', 'entity', 'task', 'asset', 'question', 'decision'] },
+    id: { type: 'string', minLength: 1, description: 'id объекта; узел — «<id графа>/<id узла>»' },
+    anchor: { type: 'string', description: 'Якорь раздела документа (`{#…}`) или его заголовок' },
+  },
+  ['kind', 'id'],
+);
+const when = { type: 'string', description: 'Время в ISO 8601' };
+const maybe = (s: Record<string, unknown>) => ({ ...s, type: [s.type as string, 'null'] });
+
 function schema(name: string, title: string, body: Record<string, unknown>, app: string) {
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -133,6 +145,7 @@ export function schemas(app: string): Record<string, unknown> {
               {
                 id: str,
                 name: str,
+                done: { type: 'boolean', description: 'Список готового: его задачи без своего статуса — готовые' },
                 tasks: {
                   type: 'array',
                   items: open(
@@ -142,14 +155,14 @@ export function schemas(app: string): Record<string, unknown> {
                       description: str,
                       labels: { type: 'array', items: str },
                       checklist: { type: 'array', items: open({ text: str, done: { type: 'boolean' } }, ['text']) },
-                      links: {
-                        type: 'array',
-                        items: open({ kind: { enum: ['entity', 'document', 'graph', 'node', 'asset'] }, id: str }, [
-                          'kind',
-                          'id',
-                        ]),
-                      },
-                      createdAt: str,
+                      links: { type: 'array', items: collabLink },
+                      createdAt: when,
+                      assignee: { type: 'string', description: 'Кто делает: owner, claude или имя' },
+                      status: { enum: ['todo', 'doing', 'done'] },
+                      updatedAt: when,
+                      session: { type: 'string', description: 'Ветка или сессия агента' },
+                      result: { type: 'string', description: 'Что сделано' },
+                      checks: { type: 'string', description: 'id списка data/checks/<id>.json' },
                     },
                     ['id', 'title'],
                   ),
@@ -161,6 +174,104 @@ export function schemas(app: string): Record<string, unknown> {
           trash: { type: 'array' },
         },
         ['id', 'name', 'lists'],
+      ),
+      app,
+    ),
+    question: schema(
+      'question',
+      'Вопрос владельцу: data/questions/<id>.json',
+      open(
+        {
+          id: str,
+          title: str,
+          body: { type: 'string', description: 'Markdown' },
+          options: { type: 'array', items: open({ id: str, text: str }, ['id', 'text']) },
+          recommended: maybe(str),
+          status: { enum: ['open', 'answered', 'closed'] },
+          answer: {
+            oneOf: [
+              { type: 'null' },
+              open(
+                {
+                  option: maybe(str),
+                  text: str,
+                  at: when,
+                  by: str,
+                  decision: { type: 'string', description: 'id решения, записанного из ответа' },
+                },
+                ['at'],
+              ),
+            ],
+          },
+          askedBy: str,
+          askedAt: when,
+          links: { type: 'array', items: collabLink },
+        },
+        ['id', 'title', 'status'],
+      ),
+      app,
+    ),
+    decision: schema(
+      'decision',
+      'Решение: data/decisions/<id>.json',
+      open(
+        {
+          id: str,
+          title: { type: 'string', description: 'Что решено' },
+          body: str,
+          at: when,
+          by: str,
+          question: { ...maybe(str), description: 'id вопроса, из которого решение' },
+          links: { type: 'array', items: collabLink, description: 'Какие документы и разделы оно меняет' },
+          supersedes: { ...maybe(str), description: 'id прежнего решения, которое это отменяет' },
+        },
+        ['id', 'title'],
+      ),
+      app,
+    ),
+    checks: schema(
+      'checks',
+      'Что проверить в игре: data/checks/<id>.json',
+      open(
+        {
+          id: str,
+          title: str,
+          createdBy: str,
+          createdAt: when,
+          task: maybe(str),
+          session: maybe(str),
+          items: {
+            type: 'array',
+            items: open(
+              {
+                id: str,
+                text: str,
+                status: { enum: ['pending', 'works', 'broken', 'skipped'] },
+                note: str,
+                at: maybe(when),
+              },
+              ['id', 'text', 'status'],
+            ),
+          },
+        },
+        ['id', 'title', 'items'],
+      ),
+      app,
+    ),
+    'game-values': schema(
+      'game-values',
+      'Числа из игры: data/game_values.json (пишет игра)',
+      open(
+        {
+          source: { type: 'string', description: 'Откуда числа, например scr_config' },
+          exportedAt: when,
+          values: {
+            type: 'object',
+            description: 'Ключ — как в документе {{cfg.key}}; значение — число, строка, да/нет',
+            additionalProperties: { type: ['number', 'string', 'boolean', 'null'] },
+          },
+        },
+        ['values'],
       ),
       app,
     ),

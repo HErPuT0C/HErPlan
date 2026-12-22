@@ -34,6 +34,8 @@ import {
   Trash,
   SeparatorHorizontal,
   FileType,
+  ClipboardCopy,
+  Gavel,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtom, useStore } from '../../core/useStore';
@@ -68,10 +70,14 @@ import { typesFile } from '../../world/schema';
 import { typeName } from '../world/typeNames';
 import { mentionExtension, type MentionItem } from './mention';
 import { getLocale, t, type MessageKey } from '../../i18n';
-import { openDocument, openTask, sectionRequest } from '../../state/navigation';
+import { openCollab, openDocument, openTask, sectionRequest } from '../../state/navigation';
+import { decisionsAbout, supersededBy } from '../../collab/model';
+import { copyBrief } from '../collab/brief';
+import { DecisionMarks, decisionMarksKey } from './decisionMarks';
 import { tasksLinkingTo } from '../../tasks/model';
 import { onFlushEdits } from '../../state/pendingEdits';
 import type { OpenProject } from '../../state/project';
+import type { ProjectData } from '../../core/project/types';
 import { IconButton, Menu, toast, type MenuEntry } from '../components';
 import { PromptDialog, type PromptRequest } from '../canvas/PromptDialog';
 import { AssetPicker } from '../world/AssetPicker';
@@ -111,6 +117,19 @@ const assetFiles = new Map<string, string[]>();
 
 /** A pause in typing this long writes the document. */
 const SAVE_DELAY_MS = 400;
+
+/** How many decisions in force there are about each section of a document: by the anchor and by the title. */
+function sectionDecisions(data: Pick<ProjectData, 'decisions'>, id: string): Map<string, number> {
+  const cancelled = supersededBy(data);
+  const m = new Map<string, number>();
+  for (const d of decisionsAbout(data, id)) {
+    if (cancelled.has(d.id)) continue;
+    for (const l of d.links)
+      if (l.kind === 'document' && l.id === id && l.anchor)
+        for (const k of new Set([l.anchor, sectionKey(l.anchor)])) m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return m;
+}
 
 export function DocumentView({ project, id }: { project: OpenProject; id: string }) {
   const { store, readOnly } = project;
@@ -237,8 +256,24 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
       ),
   });
 
+  // Decisions about this document (1.0, 7.2): the ones still in force, by the section they are about.
+  const decisions = useStore(store, (s) => s.decisions);
+  const about = useMemo(() => {
+    const cancelled = supersededBy({ decisions });
+    return decisionsAbout({ decisions }, id).filter((d) => !cancelled.has(d.id));
+  }, [decisions, id]);
+
   const editor = useEditor({
-    extensions: documentExtensions([mentionExtension(mentionItems, t('docs.insert.none')), Pages, SelectionHeading]),
+    extensions: documentExtensions([
+      mentionExtension(mentionItems, t('docs.insert.none')),
+      Pages,
+      SelectionHeading,
+      DecisionMarks.configure({
+        counts: () => sectionDecisions(store.getState(), id),
+        label: (count) => t('collab.decisionsHere', { count }),
+        open: () => openCollab('decisions', { doc: id }),
+      }),
+    ]),
     content: parseMarkdown(doc?.body ?? ''),
     editable: !readOnly,
     editorProps: {
@@ -361,6 +396,27 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
     sectionRequest.set(null);
   }, [editor, wantedSection, id]);
 
+  // The marks of decisions follow the decisions.
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(decisionMarksKey, true));
+  }, [editor, decisions]);
+
+  // "A task for Claude" (1.0, 7.4): about the section the cursor is in, or the whole document.
+  const brief = () => {
+    let anchor: string | null = null;
+    if (editor) {
+      const at = editor.state.selection.from;
+      editor.state.doc.nodesBetween(0, at, (node) => {
+        if (node.type.name === 'heading') {
+          anchor = (typeof node.attrs.anchor === 'string' && node.attrs.anchor) || node.textContent.trim() || null;
+          return false;
+        }
+        return node.isBlock && node.type.name !== 'paragraph';
+      });
+    }
+    void copyBrief(project, { kind: 'document', id, anchor });
+  };
+
   // The file changed from elsewhere (undo of a step that replaced the document): show the new text.
   useEffect(() => {
     if (!editor || !doc || doc.body === written.current) return;
@@ -390,6 +446,17 @@ export function DocumentView({ project, id }: { project: OpenProject; id: string
           icon={<FileType size={16} />}
           onClick={() => void exportDocx(project, id)}
         />
+        {about.length > 0 && (
+          <button
+            type="button"
+            className="chip doc-decisions"
+            title={t('collab.decisionsAbout')}
+            onClick={() => openCollab('decisions', { doc: id })}
+          >
+            <Gavel size={12} aria-hidden="true" /> {t('collab.decisionsHere', { count: about.length })}
+          </button>
+        )}
+        <IconButton size="sm" label={t('task.button')} icon={<ClipboardCopy size={16} />} onClick={brief} />
       </header>
       <DocProps project={project} doc={doc} />
       {editor && !readOnly && <Toolbar project={project} editor={editor} doc={id} />}

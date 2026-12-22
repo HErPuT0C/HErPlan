@@ -1,4 +1,13 @@
-import { Database, FileText, GitBranch, Image, Map as MapIcon, SquareKanban, type LucideIcon } from 'lucide-react';
+import {
+  Database,
+  FileText,
+  GitBranch,
+  Image,
+  Map as MapIcon,
+  MessagesSquare,
+  SquareKanban,
+  type LucideIcon,
+} from 'lucide-react';
 import type { MessageKey } from '../../i18n';
 import type { ModuleKind } from '../../state/workspace';
 
@@ -48,6 +57,13 @@ export const MODULES: Record<ModuleKind, ModuleInfo> = {
     icon: Image,
     title: 'module.assets',
     description: 'module.assets.description',
+    release: null,
+  },
+  collab: {
+    kind: 'collab',
+    icon: MessagesSquare,
+    title: 'module.collab',
+    description: 'module.collab.description',
     release: null,
   },
 };

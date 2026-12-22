@@ -87,12 +87,16 @@ describe('files for agents (5.1)', () => {
     expect(format).not.toMatch(/\]\((?!https?:)[^)]*\.md\)/);
     expect([...byPath.keys()].filter((p) => p.startsWith('.herplan/schema/')).sort()).toEqual([
       '.herplan/schema/board.schema.json',
+      '.herplan/schema/checks.schema.json',
+      '.herplan/schema/decision.schema.json',
       '.herplan/schema/entity.schema.json',
       '.herplan/schema/front-matter.schema.json',
+      '.herplan/schema/game-values.schema.json',
       '.herplan/schema/graph.schema.json',
       '.herplan/schema/project.schema.json',
+      '.herplan/schema/question.schema.json',
     ]);
-    expect(Object.keys(schemas('x'))).toHaveLength(5);
+    expect(Object.keys(schemas('x'))).toHaveLength(9);
     const current = new Map<string, string>([
       [AGENTS_FILE, '# Своё описание\n'],
       [FORMAT_FILE, byPath.get(FORMAT_FILE)!],
@@ -100,7 +104,7 @@ describe('files for agents (5.1)', () => {
     const writes = agentFilesToWrite(files, (p) => current.get(p) ?? null).map((f) => f.path);
     expect(writes).not.toContain(AGENTS_FILE);
     expect(writes).not.toContain(FORMAT_FILE);
-    expect(writes).toHaveLength(5);
+    expect(writes).toHaveLength(9);
     current.set(AGENTS_FILE, `${AGENTS_MARK}\nстарое`);
     expect(agentFilesToWrite(files, (p) => current.get(p) ?? null).map((f) => f.path)).toContain(AGENTS_FILE);
   });

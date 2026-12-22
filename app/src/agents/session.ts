@@ -2,10 +2,10 @@
 // is closed, HErPlan itself when the connector passes a call on. The change is saved at once, and the files it
 // touched are marked as changed by the agent with what they held before (spec "ИИ-агенты" 4.3, 6.5).
 
-import { runTool, ToolError, type ToolContext } from './tools';
+import { runTool, ToolError, type ToolContext, type Touched } from './tools';
 import type { OutsideMark } from './projectIndex';
 import type { Autosaver } from '../core/project/autosave';
-import { documentWrite } from '../core/project/files';
+import { COLLECTIONS, documentWrite } from '../core/project/files';
 import type { ProjectData } from '../core/project/types';
 import type { Store } from '../core/store';
 
@@ -25,6 +25,14 @@ export interface AgentProject {
 
 export type ToolReply =
   { ok: true; result: unknown } | { ok: false; error: { code: string; message: string; [key: string]: unknown } };
+
+const FOLDER = {
+  graph: 'graphs',
+  board: 'boards',
+  question: 'questions',
+  decision: 'decisions',
+  checks: 'checks',
+} as const satisfies Record<Exclude<Touched['kind'], 'document'>, keyof typeof COLLECTIONS>;
 
 export async function callTool(p: AgentProject, name: string, args: unknown): Promise<ToolReply> {
   try {
@@ -48,12 +56,14 @@ export async function callTool(p: AgentProject, name: string, args: unknown): Pr
           const path = documentWrite(data, x.id)?.path ?? old ?? '';
           return { path, before: old ? p.saver.diskText(old) : null };
         }
-        const path = `data/${x.kind === 'graph' ? 'graphs' : 'boards'}/${x.id}.json`;
+        const path = `${COLLECTIONS[FOLDER[x.kind]]}/${x.id}.json`;
         return { path, before: p.saver.diskText(path) };
       });
       await p.saver.flush();
+      // Questions, decisions and lists of what to check are the agent's own way to talk to the owner: they
+      // show in their tabs and are not marked as changed outside.
       await p.mark(
-        files.filter((f) => f.path),
+        files.filter((f, i) => f.path && ['document', 'graph', 'board'].includes(out.touched[i].kind)),
         out.author ?? 'agent',
       );
     }

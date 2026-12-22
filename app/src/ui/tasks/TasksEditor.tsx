@@ -3,6 +3,7 @@
 // checklist's progress and how many objects it is linked to; a click opens the task. Deleted tasks wait in the
 // board's trash.
 
+import { STATUS_NAMES } from '../../collab/brief';
 import {
   CheckSquare,
   ChevronLeft,
@@ -18,6 +19,7 @@ import {
   Tag,
   Trash,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ProjectData } from '../../core/project/types';
@@ -42,6 +44,8 @@ import {
   progress,
   renameBoard,
   renameList,
+  setListDone,
+  type TaskStatus,
   restoreTask,
   toggleLabel,
   trashTask,
@@ -480,6 +484,13 @@ function ListColumn({
       disabled: readOnly || index === board.lists.length - 1,
       onSelect: () => change(t('tasks.step.list'), (d) => moveList(d, board.id, index, index + 1)),
     },
+    {
+      id: 'done',
+      label: t('tasks.listDone'),
+      checked: list.done === true,
+      disabled: readOnly,
+      onSelect: () => change(t('tasks.step.listDone'), (d) => setListDone(d, board.id, list.id, !list.done)),
+    },
     { id: 'sep', separator: true },
     {
       id: 'delete',
@@ -646,8 +657,16 @@ function TaskCard({
           </span>
         )}
         <span className="task-card-title">{task.title || t('story.untitled')}</span>
-        {(total > 0 || task.links.length > 0 || task.description.trim()) && (
+        {(total > 0 || task.links.length > 0 || task.description.trim() || task.assignee || task.status) && (
           <span className="task-card-foot muted small">
+            {task.status && STATUS_NAMES[task.status as TaskStatus] && (
+              <span className={`task-card-status is-${task.status}`}>{t(STATUS_NAMES[task.status as TaskStatus])}</span>
+            )}
+            {task.assignee && (
+              <span title={t('tasks.assignee')}>
+                <UserRound size={12} aria-hidden="true" /> {task.assignee}
+              </span>
+            )}
             {task.description.trim() && <FileText size={12} aria-label={t('tasks.hasDescription')} />}
             {total > 0 && (
               <span className={done === total ? 'task-card-done' : undefined} title={t('tasks.checklist')}>

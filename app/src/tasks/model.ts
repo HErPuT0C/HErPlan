@@ -13,7 +13,13 @@ export const TASK_LINK_KINDS: readonly TaskLinkKind[] = ['entity', 'document', '
 export interface TaskLink {
   kind: TaskLinkKind;
   id: string;
+  /** A section of a document (1.0): its anchor. */
+  anchor?: string;
 }
+
+/** Where a task stands (1.0, spec "ИИ-агенты" 7.4); without it, a list marked "done" says it is done. */
+export type TaskStatus = 'todo' | 'doing' | 'done';
+export const TASK_STATUSES: readonly TaskStatus[] = ['todo', 'doing', 'done'];
 
 export interface CheckItem {
   text: string;
@@ -30,6 +36,17 @@ export interface Task {
   checklist: CheckItem[];
   links: TaskLink[];
   createdAt: string;
+  // Fields of 1.0, all optional: older tasks read as they are.
+  /** `owner`, `claude` or another name. */
+  assignee?: string;
+  status?: TaskStatus;
+  updatedAt?: string;
+  /** The branch or session of the agent doing the task. */
+  session?: string;
+  /** What was done. */
+  result?: string;
+  /** The id of its list of what to check (data/checks). */
+  checks?: string;
   [extra: string]: unknown;
 }
 
@@ -37,6 +54,8 @@ export interface TaskList {
   id: string;
   name: string;
   tasks: Task[];
+  /** A list of what is done (1.0): its tasks count as done unless they say otherwise. */
+  done?: boolean;
   [extra: string]: unknown;
 }
 
@@ -75,10 +94,21 @@ function asTask(raw: unknown): Task | null {
       ? raw.links
           .filter(isObject)
           .filter((l) => TASK_LINK_KINDS.includes(l.kind as TaskLinkKind) && typeof l.id === 'string')
-          .map((l) => ({ kind: l.kind as TaskLinkKind, id: l.id as string }))
+          .map((l) => ({
+            ...l,
+            kind: l.kind as TaskLinkKind,
+            id: l.id as string,
+            ...(typeof l.anchor === 'string' && l.anchor ? { anchor: l.anchor } : {}),
+          }))
       : [],
     createdAt: str(raw.createdAt),
   };
+}
+
+/** What a task's status is: its own, or "done" in a list of what is done. */
+export function taskStatus(list: Pick<TaskList, 'done'> | null, task: Task): TaskStatus | null {
+  if (TASK_STATUSES.includes(task.status as TaskStatus)) return task.status as TaskStatus;
+  return list?.done ? 'done' : null;
 }
 
 /** A board as read from its file; what a hand edit broke is left out, unknown fields stay. */
@@ -243,15 +273,41 @@ export function addTask(
   return id;
 }
 
+/** Fields of 1.0 a task may have or not: an empty value takes the field away. */
+export const TASK_EXTRA_FIELDS = ['assignee', 'status', 'session', 'result', 'checks'] as const;
+export type TaskExtraField = (typeof TASK_EXTRA_FIELDS)[number];
+
 export function updateTask(
   d: ProjectData,
   board: string,
   id: string,
-  patch: Partial<Pick<Task, 'title' | 'description'>>,
+  patch: Partial<Pick<Task, 'title' | 'description'>> & Partial<Record<TaskExtraField, string | null>>,
 ): void {
   const b = editable(d, board);
   const found = b && taskIn(b, id);
-  if (found) Object.assign(found.task, patch);
+  if (!found) return;
+  for (const [key, value] of Object.entries(patch)) {
+    if ((TASK_EXTRA_FIELDS as readonly string[]).includes(key) && (value === null || value === ''))
+      delete found.task[key];
+    else found.task[key] = value;
+  }
+}
+
+/** The time of the last change of a task (1.0): set by every change made in HErPlan or through the connector. */
+export function touchTask(d: ProjectData, board: string, id: string, at = new Date().toISOString()): void {
+  const b = d.boards[board] as unknown as Board | undefined;
+  for (const list of b?.lists ?? []) {
+    const task = list.tasks?.find((x) => x.id === id);
+    if (task) task.updatedAt = at;
+  }
+}
+
+/** Marks a list as the list of what is done, or takes the mark away. */
+export function setListDone(d: ProjectData, board: string, list: string, done: boolean): void {
+  const l = editable(d, board)?.lists.find((x) => x.id === list);
+  if (!l) return;
+  if (done) l.done = true;
+  else delete l.done;
 }
 
 /** Moves a task to `index` in a list of the same board (the place counted without the task itself). */

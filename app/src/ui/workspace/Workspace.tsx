@@ -9,6 +9,7 @@ import {
   entityRequest,
   mapRequest,
   moduleRequest,
+  collabRequest,
   revealRequest,
 } from '../../state/navigation';
 import { t } from '../../i18n';
@@ -46,6 +47,7 @@ import { AssetsEditor } from '../assets/AssetsEditor';
 import { DocumentsEditor } from '../documents/DocumentsEditor';
 import { MapEditor } from '../map/MapEditor';
 import { TasksEditor } from '../tasks/TasksEditor';
+import { CollabEditor } from '../collab/CollabEditor';
 import { ModulePlaceholder } from './ModulePlaceholder';
 import { ProjectHeader } from './ProjectHeader';
 import { TabStrip } from './TabStrip';
@@ -139,6 +141,16 @@ export function Workspace({ project }: { project: OpenProject }) {
       return assets ? { ...s, active: assets.id } : openTab(s, 'assets');
     });
   }, [wantedAsset, setTabs]);
+  // "Show this question, these decisions, this list" (1.0): the tab of working together to the front.
+  const wantedCollab = useAtom(collabRequest);
+  useEffect(() => {
+    if (!wantedCollab) return;
+    setTabs((s) => {
+      if (s.tabs.find((tab) => tab.id === s.active)?.kind === 'collab') return s;
+      const tab = s.tabs.find((x) => x.kind === 'collab');
+      return tab ? { ...s, active: tab.id } : openTab(s, 'collab');
+    });
+  }, [wantedCollab, setTabs]);
   // "Show this module" (the tour): a tab of it to the front, a new one if there is none.
   const wantedModule = useAtom(moduleRequest);
   useEffect(() => {
@@ -231,6 +243,8 @@ export function Workspace({ project }: { project: OpenProject }) {
             board={activeTab.board ?? null}
             onBoard={(board) => setTabs((s) => setTabBoard(s, activeTab.id, board))}
           />
+        ) : activeTab?.kind === 'collab' ? (
+          <CollabEditor key={activeTab.id} project={project} />
         ) : activeTab ? (
           <ModulePlaceholder key={activeTab.id} kind={activeTab.kind} />
         ) : (

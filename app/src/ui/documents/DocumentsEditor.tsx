@@ -56,6 +56,7 @@ import { usePointerDrag } from '../usePointerDrag';
 import { DocumentView } from './DocumentView';
 import { exportMarkdown } from './exportDocs';
 import { useEmbedLookup } from './embedLookup';
+import { useGameFiles } from '../../state/gameFiles';
 import './documents.css';
 
 const TRASH = '\u0000trash';
@@ -70,6 +71,8 @@ export function DocumentsEditor({
   onDoc: (id: string | null) => void;
 }) {
   useEmbedLookup(project);
+  // Numbers from the game (1.0): read again when the game writes them.
+  useGameFiles(project.dir);
   const { store, readOnly } = project;
   const marks = useOutsideMarks(project);
   const documents = useStore(store, (s) => s.documents);

@@ -1,3 +1,4 @@
+import { copyBrief } from '../collab/brief';
 import {
   BookOpen,
   Bug,
@@ -234,6 +235,15 @@ function StoryWorkspace({
   const copyTask = useCallback(
     (scope: { node?: string; line?: string }) => {
       const text = taskText(store.getState(), current, scope, gameFiles.get().status[current]);
+      // A graph that does not go into the game (no name there, and the game keeps no palette in the project):
+      // the general phrase of 1.0 — the graph or the node, its file, what changed since last time.
+      if (!text && !gameFiles.get().paletteFound) {
+        void copyBrief(
+          project,
+          scope.node ? { kind: 'node', graph: current, id: scope.node } : { kind: 'graph', id: current },
+        );
+        return;
+      }
       if (!text) {
         // No name in the game yet: the field for it is in the properties of the conversation.
         toast({ kind: 'error', text: t('task.noKey') });
@@ -247,7 +257,7 @@ function StoryWorkspace({
         () => toast({ kind: 'info', text }),
       );
     },
-    [store, current, engine],
+    [project, store, current, engine],
   );
 
   /**

@@ -14,7 +14,9 @@ const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 
 const INSTRUCTIONS: &str = "Проект HErPlan (геймдизайн). Сначала index() — оглавление; read_doc и read_graph возвращают rev, \
 его нужно передать как base_rev в write_doc, patch_graph и update_task. В author пишите своё имя (например, claude). \
-Если запись отклонена как stale — перечитайте объект и повторите. Описание формата — в .herplan/FORMAT.md проекта.";
+Если запись отклонена как stale — перечитайте объект и повторите. Вопрос владельцу — ask (ответ — в questions), \
+его решения — decisions, в конце задачи — create_checks со списком того, что проверить в игре (что он отметил — в checks). \
+Описание формата — в .herplan/FORMAT.md проекта.";
 
 pub fn serve(dir: &Path, engine: &Engine) -> io::Result<()> {
     let tools = engine

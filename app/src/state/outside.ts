@@ -39,6 +39,9 @@ export interface Conflict {
 
 const SNAPSHOT_GAP_MS = 120_000;
 
+/** Questions, decisions, lists to check (1.0): talk with agents, not edits of the owner's work — no mark. */
+const UNMARKED = /^data\/(questions|decisions|checks)\//;
+
 export function parseSeen(text: string | null): Record<string, SeenEntry> {
   if (!text) return {};
   try {
@@ -156,7 +159,7 @@ export class OutsideChanges {
   /** Files changed outside get their mark; the version seen before is kept. */
   private async remember(files: OutsideFile[]): Promise<void> {
     const seen = { ...this.seen.get() };
-    const fresh = files.filter((f) => !(f.path in seen));
+    const fresh = files.filter((f) => !(f.path in seen) && !UNMARKED.test(f.path));
     if (!fresh.length) return;
     const before = fresh.map((f) => this.saver.diskText(f.path));
     const hashes = await platform().storeTexts(

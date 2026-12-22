@@ -85,3 +85,13 @@ export const moduleRequest = atom<{ kind: ModuleKind; at: number } | null>(null)
 export function openModule(kind: ModuleKind): void {
   moduleRequest.set({ kind, at: performance.now() });
 }
+
+/** The tabs of working together with agents (1.0): questions, decisions, what to check. */
+export type CollabView = 'questions' | 'decisions' | 'checks';
+
+/** "Show this question / the decisions about this document / this list": the workspace opens the module there. */
+export const collabRequest = atom<{ view: CollabView; id: string | null; doc: string | null; at: number } | null>(null);
+
+export function openCollab(view: CollabView, focus: { id?: string; doc?: string } = {}): void {
+  collabRequest.set({ view, id: focus.id ?? null, doc: focus.doc ?? null, at: performance.now() });
+}

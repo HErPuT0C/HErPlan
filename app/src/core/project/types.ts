@@ -45,6 +45,12 @@ export interface ProjectData {
   entities: Record<string, JsonObject>;
   graphs: Record<string, JsonObject>;
   boards: Record<string, JsonObject>;
+  /** data/questions/<id>.json: questions to the owner, one per file (1.0, spec "ИИ-агенты" 7.1). */
+  questions: Record<string, JsonObject>;
+  /** data/decisions/<id>.json: decisions of the owner (1.0, 7.2). */
+  decisions: Record<string, JsonObject>;
+  /** data/checks/<id>.json: lists of what to check in the game (1.0, 7.3). */
+  checks: Record<string, JsonObject>;
   /** data/documents.json: folders of documents kept even when empty, since 0.4. */
   documentMeta: JsonObject;
   /** The Markdown files under documents/, by document id (see documents/model.ts), since 0.4. */

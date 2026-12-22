@@ -194,6 +194,9 @@ export function loadProject(snapshot: ProjectSnapshot): LoadResult {
     entities: collection(COLLECTIONS.entities),
     graphs: collection(COLLECTIONS.graphs, normalizeGraph),
     boards: collection(COLLECTIONS.boards),
+    questions: collection(COLLECTIONS.questions),
+    decisions: collection(COLLECTIONS.decisions),
+    checks: collection(COLLECTIONS.checks),
     documentMeta: single(SINGLE_FILES.documentMeta, { folders: [] }),
     documents: readDocuments(texts, documentPaths),
   };

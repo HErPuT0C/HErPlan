@@ -4,6 +4,7 @@
 // (<strong>, <em>, <s>, <u>, <a>), which the reader takes back exactly. Underline is always <u>: Markdown has
 // no underline and Obsidian reads the tag.
 
+import { VALUE_START_RE } from '../collab/gameValues';
 import {
   elementFromString,
   getSchema,
@@ -43,6 +44,8 @@ export interface EmbedLookup {
   linkHint?(kind: LinkKind, ref: string, place: string): string;
   /** What a link `[[…]]` of 1.0 shows ("Диздок › Статус переноса"); null when it leads nowhere. */
   wikiLabel?(target: string): string | null;
+  /** A number from the game `{{cfg.…}}` (1.0): its value and where it comes from; null when the game has no such key. */
+  gameValue?(key: string): { text: string; hint: string } | null;
 }
 
 let lookup: EmbedLookup = { linkLabel: () => null, fieldText: () => null };
@@ -231,7 +234,7 @@ const TextFontMark = Mark.create({
 // ---------- embeds: links to objects and live fields ----------
 
 /** Inline nodes that write their own marks around themselves. */
-const EMBEDS = new Set(['objectLink', 'wikiLink', 'liveField']);
+const EMBEDS = new Set(['objectLink', 'wikiLink', 'liveField', 'gameValue']);
 
 const MARK_SYNTAX: Record<string, [string, string, string, string]> = {
   bold: ['**', '**', '<strong>', '</strong>'],
@@ -479,6 +482,69 @@ export const WikiLink = Node.create({
         ? `<span data-wiki="${attr(target)}"${label ? ` data-label="${attr(label)}"` : ''}>${attr(label || target)}</span>`
         : `[[${target}${label ? `|${label}` : ''}]]`,
     );
+  },
+});
+
+/**
+ * `{{cfg.ap_regen_per_tact}}` — a number from the game (1.0, spec "ИИ-агенты" 7.5): shown as its value, the
+ * source and the date of export on hover; a key the game does not have is red. The file keeps `{{…}}`.
+ */
+export const GameValue = Node.create({
+  name: 'gameValue',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { key: { default: '' } };
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-value]', getAttrs: (el) => ({ key: (el as HTMLElement).dataset.value ?? '' }) }];
+  },
+  renderHTML({ node }) {
+    const { key } = node.attrs as { key: string };
+    return ['span', { 'data-value': key, class: 'doc-embed doc-value' }, lookup.gameValue?.(key)?.text ?? `{{${key}}}`];
+  },
+  addNodeView() {
+    return ({ node }: { node: { attrs: Record<string, string>; type: { name: string } } }) => {
+      let attrs = node.attrs;
+      const dom = document.createElement('span');
+      dom.className = 'doc-embed doc-value';
+      const draw = () => {
+        const found = lookup.gameValue?.(attrs.key) ?? null;
+        dom.dataset.value = attrs.key;
+        dom.textContent = found ? found.text : `{{${attrs.key}}}`;
+        dom.classList.toggle('doc-embed-missing', found === null);
+        dom.title = found ? `${attrs.key}: ${found.hint}` : lookup.gameValue ? `{{${attrs.key}}}` : '';
+      };
+      draw();
+      const stop = onEmbedLookup(draw);
+      return {
+        dom,
+        update: (next: { attrs: Record<string, string>; type: { name: string } }) => {
+          if (next.type.name !== node.type.name) return false;
+          attrs = next.attrs;
+          draw();
+          return true;
+        },
+        destroy: stop,
+      };
+    };
+  },
+  markdownTokenizer: {
+    name: 'gameValue',
+    level: 'inline',
+    start: (src: string) => src.search(/\{\{[A-Za-z_]/),
+    tokenize(src: string) {
+      const m = VALUE_START_RE.exec(src);
+      if (!m) return undefined;
+      return { type: 'gameValue', raw: m[0], key: m[1] } as MarkdownToken;
+    },
+  },
+  parseMarkdown: (token, h) => h.createNode('gameValue', { key: token.key }),
+  renderMarkdown: (node) => {
+    const { key } = (node.attrs ?? {}) as { key: string };
+    return withMarks(node, htmlMarks ? `<span data-value="${attr(key)}"></span>` : `{{${key}}}`);
   },
 });
 
@@ -755,6 +821,7 @@ export function documentExtensions(extra: AnyExtension[] = []): AnyExtension[] {
     ObjectLink,
     WikiLink,
     LiveField,
+    GameValue,
     Markdown,
     ...extra,
   ];

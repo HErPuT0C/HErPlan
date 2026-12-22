@@ -423,7 +423,8 @@ fn collect_garbage(dir: &Path, store: &Path) -> Result<()> {
         .into_iter()
         .flat_map(|(_, m)| m.files.into_values().map(|e| e.hash))
         .collect();
-    used.extend(seen_hashes(dir));
+    used.extend(kept_hashes(dir, "seen.json", "files"));
+    used.extend(kept_hashes(dir, "briefs.json", "briefs"));
     let objects = objects_dir(store);
     let Ok(prefixes) = fs::read_dir(&objects) else {
         return Ok(());
@@ -444,16 +445,17 @@ fn collect_garbage(dir: &Path, store: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Hashes the "seen" versions point at (`.herplan/seen.json`, stage 2): they stay stored.
-fn seen_hashes(dir: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(dir.join(".herplan").join("seen.json")) else {
+/// Hashes a file of `.herplan` points at, so they stay stored: the "seen" versions (`seen.json`, stage 2) and
+/// what was told to an agent last time (`briefs.json`, "Задание для Claude", stage 5).
+fn kept_hashes(dir: &Path, file: &str, key: &str) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(dir.join(".herplan").join(file)) else {
         return Vec::new();
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Vec::new();
     };
     value
-        .get("files")
+        .get(key)
         .and_then(|f| f.as_object())
         .map(|files| {
             files
@@ -621,6 +623,48 @@ mod tests {
                 .unwrap_or(0)
         }
         walk(&store_dir(dir))
+    }
+
+    #[test]
+    fn keeps_the_versions_seen_and_briefs_point_at_when_old_snapshots_go() {
+        let tmp = project();
+        let dir = tmp.path();
+        let hashes = store_objects(
+            dir,
+            &[
+                b"seen before".to_vec(),
+                b"told to the agent".to_vec(),
+                b"lost".to_vec(),
+            ],
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".herplan/seen.json"),
+            format!(
+                "{{\"version\":1,\"files\":{{\"documents/a.md\":{{\"hash\":\"{}\"}}}}}}",
+                hashes[0]
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".herplan/briefs.json"),
+            format!(
+                "{{\"version\":1,\"briefs\":{{\"task:t1\":{{\"hash\":\"{}\"}}}}}}",
+                hashes[1]
+            ),
+        )
+        .unwrap();
+        for i in 0..3 {
+            write_project(dir, &[file("documents/Диздок.md", &format!("# v{i}"))], &[]).unwrap();
+            create_snapshot(dir, BackupKind::Auto, None, Some("interval")).unwrap();
+        }
+        assert!(prune_snapshots(dir, Some(1)).unwrap() > 0);
+        assert_eq!(stored_object(dir, &hashes[0]).unwrap(), b"seen before");
+        assert_eq!(
+            stored_object(dir, &hashes[1]).unwrap(),
+            b"told to the agent"
+        );
+        assert!(stored_object(dir, &hashes[2]).is_err());
     }
 
     #[test]

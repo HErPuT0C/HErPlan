@@ -7,6 +7,8 @@ import { graphOf } from '../../story/model';
 import { graphTitle } from '../../story/flow';
 import type { TaskLink } from '../../tasks/model';
 import { openItem } from '../search/searchUi';
+import { openDocument } from '../../state/navigation';
+import { sectionTitle } from '../collab/links';
 
 /** The search kind of a link (a chapter is a graph). */
 export const searchKindOf = (link: TaskLink): SearchKind => (link.kind === 'graph' ? 'chapter' : link.kind);
@@ -16,8 +18,12 @@ export function taskLinkLabel(data: ProjectData, link: TaskLink): string | null 
   switch (link.kind) {
     case 'entity':
       return linkLabel(data, 'ent', link.id);
-    case 'document':
-      return linkLabel(data, 'doc', link.id);
+    case 'document': {
+      const name = linkLabel(data, 'doc', link.id);
+      return name !== null && link.anchor
+        ? `${name} › ${sectionTitle(data, link.id, link.anchor) ?? link.anchor}`
+        : name;
+    }
     case 'node':
       return linkLabel(data, 'node', link.id);
     case 'asset':
@@ -28,5 +34,6 @@ export function taskLinkLabel(data: ProjectData, link: TaskLink): string | null 
 }
 
 export function openTaskLink(link: TaskLink): void {
-  openItem({ kind: searchKindOf(link), id: link.id });
+  if (link.kind === 'document' && link.anchor) openDocument(link.id, link.anchor);
+  else openItem({ kind: searchKindOf(link), id: link.id });
 }

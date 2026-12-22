@@ -290,7 +290,7 @@ test('files for agents, the index, fields of a document, links to sections and w
   const files = await projectFiles(page);
   expect(files['AGENTS.md']).toContain('.herplan/lock');
   expect(files['.herplan/FORMAT.md']).toContain('shape-diamond');
-  expect(Object.keys(files).filter((p) => p.startsWith('.herplan/schema/'))).toHaveLength(5);
+  expect(Object.keys(files).filter((p) => p.startsWith('.herplan/schema/'))).toHaveLength(9);
   const index = JSON.parse(files['.herplan/index.json']);
   expect(index.documents.find((d: { id: string }) => d.id === 'd-agent')).toMatchObject({
     title: 'Комната kel',

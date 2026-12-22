@@ -229,6 +229,51 @@ fn the_connector_rewrites_a_section_refuses_an_old_rev_and_adds_a_node() {
     assert!(Path::new(picture["path"].as_str().unwrap()).is_file());
 }
 
+#[test]
+fn an_agent_asks_a_question_and_leaves_a_list_to_check() {
+    let dir = project();
+    let p = dir.path();
+    let mut mcp = Mcp::start(p);
+    let (failed, asked) = mcp.tool(
+        "ask",
+        json!({ "title": "Бой — пошаговый?", "options": ["Да", "Нет"], "recommended": "a",
+        "links": [{ "kind": "document", "id": "doc1", "anchor": "mech01" }], "author": "claude" }),
+    );
+    assert!(!failed, "{asked}");
+    let path = asked["path"].as_str().unwrap();
+    let q: Value = serde_json::from_str(&fs::read_to_string(p.join(path)).unwrap()).unwrap();
+    assert_eq!(q["status"], "open");
+    assert_eq!(q["options"][1]["id"], "b");
+    assert_eq!(q["links"][0]["anchor"], "mech01");
+    let (_, open) = mcp.tool("questions", json!({}));
+    assert_eq!(open.as_array().unwrap().len(), 1);
+    let (failed, checks) = mcp.tool(
+        "create_checks",
+        json!({ "title": "Бой", "items": ["Ударить", "Заблокировать"], "author": "claude" }),
+    );
+    assert!(!failed, "{checks}");
+    let list: Value = serde_json::from_str(
+        &fs::read_to_string(p.join(checks["path"].as_str().unwrap())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list["items"][1]["status"], "pending");
+    let (_, pending) = mcp.tool("checks", json!({}));
+    assert_eq!(pending[0]["counts"]["pending"], 2);
+    // A question is not an edit of the owner's files: nothing is marked "changed outside".
+    let seen = fs::read_to_string(p.join(".herplan/seen.json")).unwrap_or_default();
+    assert!(!seen.contains("data/questions/"), "{seen}");
+    // A link of a decision to a section that is not there is a problem of check.
+    fs::create_dir_all(p.join("data/decisions")).unwrap();
+    fs::write(
+        p.join("data/decisions/d1.json"),
+        r#"{ "id": "d1", "title": "Да", "links": [ { "kind": "document", "id": "doc1", "anchor": "nope" } ] }"#,
+    )
+    .unwrap();
+    let (code, out) = run(p, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("doc1#nope"), "{out}");
+}
+
 fn lock(dir: &Path, ipc: Option<(u16, &str)>, unsaved: bool) {
     let mut lock = json!({ "pid": std::process::id(), "app": "HErPlan 1.0.0", "startedAt": "2026-12-21T10:00:00Z",
         "unsaved": unsaved, "watching": true });

@@ -1,0 +1,206 @@
+/* Working together with agents (1.0): questions, decisions, what to check. */
+.collab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5) 0;
+  gap: var(--space-3);
+}
+.collab [role='tabpanel'] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.collab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 920px;
+  padding-bottom: var(--space-6);
+}
+.collab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.collab-bar .chip[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.collab-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 200px;
+}
+.collab-search .input {
+  flex: 1;
+}
+.collab-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.collab-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+}
+.collab-card.is-focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.collab-card.is-cancelled {
+  opacity: 0.65;
+}
+.collab-card.is-cancelled h3 {
+  text-decoration: line-through;
+}
+.collab-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.collab-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.collab-head h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  flex: 1 1 260px;
+}
+.collab-body {
+  white-space: pre-wrap;
+  margin: var(--space-2) 0;
+  color: var(--text);
+}
+.collab-note {
+  margin: var(--space-1) 0;
+  color: var(--warning);
+}
+.collab-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+.collab-answer,
+.collab-answered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.collab-answered p {
+  margin: 0;
+}
+.collab-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.collab-option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.collab-option:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.collab-option[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.collab-option-id {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.collab-recommended {
+  margin-left: auto;
+  color: var(--success);
+}
+.collab-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.collab-points {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.collab-point {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+}
+.collab-point-text {
+  white-space: pre-wrap;
+}
+.collab-point-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.collab-point-note {
+  grid-column: 1 / -1;
+  font-size: var(--fs-sm);
+}
+.collab-point.is-works .collab-point-text {
+  color: var(--success);
+}
+.collab-point.is-broken .collab-point-text {
+  color: var(--danger);
+}
+.collab-point.is-skipped .collab-point-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.collab-status-works[aria-pressed='true'] {
+  background: var(--success);
+  color: var(--on-accent);
+}
+.collab-status-broken[aria-pressed='true'] {
+  background: var(--danger);
+  color: var(--on-accent);
+}
+.collab-status-skipped[aria-pressed='true'] {
+  background: var(--surface-3);
+}
+@media (max-width: 640px) {
+  .collab {
+    padding: var(--space-3) var(--space-3) 0;
+  }
+  .collab-point {
+    grid-template-columns: 1fr;
+  }
+}
+.collab-links .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

@@ -24,7 +24,35 @@ import {
 import { docTitle, findDocument, sectionsOf } from '../documents/sections';
 import { excerpt, search, searchIndex, type SearchKind } from '../search/index';
 import { allGraphs, asStory } from '../story/model';
-import { addTask, asBoard, findTask, listBoards, type Task } from '../tasks/model';
+import {
+  addTask,
+  asBoard,
+  findTask,
+  listBoards,
+  TASK_LINK_KINDS,
+  TASK_STATUSES,
+  taskStatus,
+  touchTask,
+  updateTask,
+  type Task,
+  type TaskLink,
+  type TaskLinkKind,
+} from '../tasks/model';
+import {
+  addCheckList,
+  addDecision,
+  addQuestion,
+  asCheckList,
+  asLinks,
+  asQuestion,
+  COLLAB_LINK_KINDS,
+  listCheckLists,
+  listDecisions,
+  listQuestions,
+  pendingIn,
+  supersededBy,
+  type CollabLink,
+} from '../collab/model';
 
 export class ToolError extends Error {
   constructor(
@@ -52,7 +80,7 @@ export interface ToolContext {
 
 /** Objects a call changed, so the caller can save them and mark them as changed by the agent. */
 export interface Touched {
-  kind: 'document' | 'graph' | 'board';
+  kind: 'document' | 'graph' | 'board' | 'question' | 'decision' | 'checks';
   id: string;
 }
 
@@ -72,6 +100,22 @@ export interface ToolDef {
 }
 
 const str = { type: 'string' };
+const links = {
+  type: 'array',
+  description: 'О чём это: [{kind, id, anchor?}], kind — document, graph, node (id «граф/узел»), entity, task, asset.',
+  items: {
+    type: 'object',
+    properties: { kind: { type: 'string', enum: [...COLLAB_LINK_KINDS] }, id: str, anchor: str },
+    required: ['kind', 'id'],
+  },
+};
+const taskFields = {
+  assignee: { type: 'string', description: 'owner, claude или другое имя; пусто — убрать.' },
+  status: { type: 'string', enum: [...TASK_STATUSES, ''] },
+  session: { type: 'string', description: 'Ветка или сессия агента, которая делает задачу.' },
+  result: { type: 'string', description: 'Что сделано.' },
+  checks: { type: 'string', description: 'id списка «что проверить» (create_checks).' },
+};
 const author = { type: 'string', description: 'Кто правит: имя агента (например, claude). Попадёт в updated-by.' };
 const baseRev = { type: 'string', description: '`rev` из последнего чтения этого объекта.' };
 const obj = (properties: Schema, required: string[] = []): Schema => ({
@@ -174,7 +218,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'tasks',
-    description: 'Задачи досок: доска, список, id, название, описание, чек-лист, `rev` каждой задачи.',
+    description:
+      'Задачи досок: доска, список, id, название, описание, чек-лист, исполнитель, статус (свой или по списку готового), ссылки, `rev` каждой задачи.',
     inputSchema: obj({
       board: { type: 'string', description: 'id или название доски.' },
       filter: { type: 'string', description: 'Часть названия или описания.' },
@@ -189,6 +234,8 @@ export const TOOLS: ToolDef[] = [
         list: { type: 'string', description: 'id или название списка.' },
         title: str,
         description: str,
+        ...taskFields,
+        links,
         author,
       },
       ['board', 'title', 'author'],
@@ -196,16 +243,85 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_task',
-    description: 'Меняет поля задачи (title, description, list — перенести в другой список). Нужен base_rev из tasks.',
+    description:
+      'Меняет поля задачи: title, description, list (перенести в другой список), assignee, status, session, result, checks, links. Пустая строка убирает поле. Нужен base_rev из tasks.',
     inputSchema: obj(
       {
         id: str,
-        fields: obj({ title: str, description: str, list: str }),
+        fields: obj({ title: str, description: str, list: str, ...taskFields, links }),
         base_rev: baseRev,
         author,
       },
       ['id', 'fields', 'base_rev', 'author'],
     ),
+  },
+  {
+    name: 'ask',
+    description:
+      'Вопрос владельцу: он увидит его во вкладке «Вопросы» и ответит кликом по варианту. Дайте варианты и отметьте рекомендуемый. Ответ — в questions().',
+    inputSchema: obj(
+      {
+        title: { type: 'string', description: 'Сам вопрос, коротко.' },
+        body: { type: 'string', description: 'Подробности, Markdown.' },
+        options: {
+          type: 'array',
+          items: { type: 'object', properties: { id: str, text: str }, required: ['text'] },
+          description: 'Варианты ответа: [{id?, text}]; id по умолчанию a, b, c…',
+        },
+        recommended: { type: 'string', description: 'id рекомендуемого варианта.' },
+        links,
+        author,
+      },
+      ['title', 'author'],
+    ),
+  },
+  {
+    name: 'questions',
+    description: 'Вопросы владельцу с ответами: status open (по умолчанию), answered, closed или all.',
+    inputSchema: obj({ status: { type: 'string', enum: ['open', 'answered', 'closed', 'all'] } }),
+  },
+  {
+    name: 'add_decision',
+    description:
+      'Записывает решение владельца: что решено, из какого вопроса, какие документы и разделы оно меняет, какое прежнее решение отменяет.',
+    inputSchema: obj(
+      {
+        title: { type: 'string', description: 'Что решено, одной фразой.' },
+        body: str,
+        question: { type: 'string', description: 'id вопроса, на который это ответ.' },
+        links,
+        supersedes: { type: 'string', description: 'id решения, которое это отменяет.' },
+        author,
+      },
+      ['title', 'author'],
+    ),
+  },
+  {
+    name: 'decisions',
+    description:
+      'Решения владельца, новые сначала: query — часть текста, document — id документа (только решения о нём). Отменённые помечены supersededBy.',
+    inputSchema: obj({ query: str, document: str, limit: { type: 'integer', minimum: 1, maximum: 500 } }),
+  },
+  {
+    name: 'create_checks',
+    description:
+      'Список «что проверить в игре» в конце задачи: владелец отметит пункты «работает», «сломано» или «пропустить». С task список привязывается к задаче.',
+    inputSchema: obj(
+      {
+        title: str,
+        items: { type: 'array', items: str, description: 'Пункты: что сделать в игре и что должно получиться.' },
+        task: { type: 'string', description: 'id задачи.' },
+        session: { type: 'string', description: 'Ветка или сессия агента.' },
+        author,
+      },
+      ['title', 'items', 'author'],
+    ),
+  },
+  {
+    name: 'checks',
+    description:
+      'Списки «что проверить» и что владелец отметил: status pending (есть непроверенное, по умолчанию), broken (есть сломанное) или all.',
+    inputSchema: obj({ status: { type: 'string', enum: ['pending', 'broken', 'all'] }, task: str }),
   },
   {
     name: 'check',
@@ -310,6 +426,44 @@ function boardOf(data: ProjectData, id: string) {
 }
 
 const SNIPPET = 200;
+
+function linksOf(value: unknown): CollabLink[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new ToolError('bad_args', 'links — список [{kind, id, anchor?}].');
+  const out = asLinks(value);
+  if (out.length !== value.length)
+    throw new ToolError('bad_args', `links: kind — одно из ${COLLAB_LINK_KINDS.join(', ')}, id — строка.`);
+  return out;
+}
+
+function taskLinksOf(value: unknown): TaskLink[] {
+  const out = linksOf(value);
+  const bad = out.find((l) => !TASK_LINK_KINDS.includes(l.kind as TaskLinkKind));
+  if (bad) throw new ToolError('bad_args', `У задачи ссылки только на: ${TASK_LINK_KINDS.join(', ')}.`);
+  return out.map((l) => ({ kind: l.kind as TaskLinkKind, id: l.id, ...(l.anchor ? { anchor: l.anchor } : {}) }));
+}
+
+const TASK_EXTRA = ['assignee', 'status', 'session', 'result', 'checks'] as const;
+
+/** The fields of 1.0 a call may set on a task: checked, then applied in a recipe. */
+function taskPatch(fields: Args): Partial<Record<(typeof TASK_EXTRA)[number], string | null>> {
+  const patch: Partial<Record<(typeof TASK_EXTRA)[number], string | null>> = {};
+  for (const key of TASK_EXTRA) {
+    if (!(key in fields)) continue;
+    const v = fields[key];
+    if (v !== null && typeof v !== 'string') throw new ToolError('bad_args', `${key} — строка.`);
+    if (key === 'status' && v && !TASK_STATUSES.includes(v as never))
+      throw new ToolError('bad_args', `status — одно из: ${TASK_STATUSES.join(', ')}.`);
+    patch[key] = typeof v === 'string' ? v.trim() || null : null;
+  }
+  return patch;
+}
+
+const collabRev = (x: unknown) => revOf(serializeJson(x));
+
+function taskView(list: { done?: boolean } | null, x: Task) {
+  return { ...x, status: taskStatus(list, x), rev: taskRev(x) };
+}
 
 // ---------- the tools ----------
 
@@ -506,9 +660,10 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
           lists: b.lists.map((l) => ({
             id: l.id,
             name: l.name,
+            ...(l.done ? { done: true } : {}),
             tasks: l.tasks
               .filter((x) => !filter || `${x.title}\n${x.description}`.toLowerCase().includes(filter))
-              .map((x) => ({ ...x, rev: taskRev(x) })),
+              .map((x) => taskView(l, x)),
           })),
         })),
       );
@@ -524,12 +679,18 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
       if (!list)
         throw new ToolError('not_found', wanted ? `Списка «${wanted}» нет на доске.` : 'На доске нет списков.');
       let id: string | null = null;
+      const extra = taskPatch(args);
+      const taskLinks = args.links === undefined ? null : taskLinksOf(args.links);
       ctx.change(who, (d) => {
-        id = addTask(d, b.id, list.id, need(args, 'title'), undefined, ctx.now());
+        const at = ctx.now();
+        id = addTask(d, b.id, list.id, need(args, 'title'), undefined, at);
+        if (!id) return;
         const description = opt(args, 'description');
+        updateTask(d, b.id, id, { ...(description ? { description } : {}), ...extra });
         const lists = (d.boards[b.id] as unknown as { lists: { tasks: Task[] }[] }).lists;
         const task = lists.flatMap((l) => l.tasks).find((x) => x.id === id);
-        if (task && description) task.description = description;
+        if (task && taskLinks) task.links = taskLinks;
+        touchTask(d, b.id, id, at);
       });
       if (!id) throw new ToolError('not_found', 'Задачу не удалось добавить.');
       const task = findTask(ctx.data(), id)!.task;
@@ -553,21 +714,188 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
       if (typeof fields.list === 'string' && !to)
         throw new ToolError('not_found', `Списка «${fields.list}» нет на доске.`);
       for (const key of Object.keys(fields))
-        if (!['title', 'description', 'list'].includes(key))
+        if (!['title', 'description', 'list', 'links', ...TASK_EXTRA].includes(key))
           throw new ToolError('bad_args', `Поле «${key}» так не меняется.`);
+      const extra = taskPatch(fields);
+      const taskLinks = fields.links === undefined ? null : taskLinksOf(fields.links);
       ctx.change(who, (d) => {
+        updateTask(d, boardId, id, extra);
         const b = d.boards[boardId] as unknown as { lists: { id: string; tasks: Task[] }[] };
         const from = b.lists.find((l) => l.tasks.some((x) => x.id === id))!;
         const task = from.tasks.find((x) => x.id === id)!;
         if (typeof fields.title === 'string') task.title = fields.title.trim();
         if (typeof fields.description === 'string') task.description = fields.description;
+        if (taskLinks) task.links = taskLinks;
         if (to && to.id !== from.id) {
           from.tasks = from.tasks.filter((x) => x.id !== id);
           b.lists.find((l) => l.id === to.id)!.tasks.push(task);
         }
+        touchTask(d, boardId, id, ctx.now());
       });
-      const next = findTask(ctx.data(), id)!.task;
-      return done({ id, rev: taskRev(next) }, [{ kind: 'board', id: boardId }], who);
+      const after = findTask(ctx.data(), id)!;
+      return done(
+        { id, status: taskStatus(after.list, after.task), rev: taskRev(after.task) },
+        [{ kind: 'board', id: boardId }],
+        who,
+      );
+    }
+
+    case 'ask': {
+      const who = authorOf(args);
+      const rawOptions = args.options ?? [];
+      if (!Array.isArray(rawOptions)) throw new ToolError('bad_args', 'options — список вариантов.');
+      const options = rawOptions.map((o) =>
+        typeof o === 'string'
+          ? { text: o }
+          : o && typeof o === 'object' && typeof (o as Args).text === 'string'
+            ? {
+                text: (o as Args).text as string,
+                ...(typeof (o as Args).id === 'string' ? { id: (o as Args).id as string } : {}),
+              }
+            : (() => {
+                throw new ToolError('bad_args', 'Вариант — {id?, text}.');
+              })(),
+      );
+      const given = options.map((o, i) => ('id' in o && o.id ? o.id : String.fromCharCode(97 + i)));
+      const twice = given.find((x, i) => given.indexOf(x) !== i);
+      if (twice) throw new ToolError('bad_args', `Вариант «${twice}» повторяется.`);
+      const recommended = opt(args, 'recommended');
+      if (recommended && !given.includes(recommended))
+        throw new ToolError('bad_args', `recommended — id одного из вариантов: ${given.join(', ')}.`);
+      const title = need(args, 'title');
+      const about = linksOf(args.links);
+      let id = '';
+      ctx.change(who, (d) => {
+        id = addQuestion(
+          d,
+          {
+            title,
+            body: opt(args, 'body') ?? '',
+            options,
+            recommended,
+            links: about,
+            askedBy: who,
+          },
+          ctx.now(),
+        );
+      });
+      const q = asQuestion(ctx.data().questions[id])!;
+      return done(
+        { id, path: `data/questions/${id}.json`, options: q.options, rev: collabRev(q) },
+        [{ kind: 'question', id }],
+        who,
+      );
+    }
+
+    case 'questions': {
+      const status = opt(args, 'status') ?? 'open';
+      const all = listQuestions(data).filter((q) => status === 'all' || q.status === status);
+      return done(all.map((q) => ({ ...q, path: `data/questions/${q.id}.json`, rev: collabRev(q) })));
+    }
+
+    case 'add_decision': {
+      const who = authorOf(args);
+      const supersedes = opt(args, 'supersedes');
+      if (supersedes && !data.decisions[supersedes]) throw new ToolError('not_found', `Решения «${supersedes}» нет.`);
+      const question = opt(args, 'question');
+      if (question && !data.questions[question]) throw new ToolError('not_found', `Вопроса «${question}» нет.`);
+      const title = need(args, 'title');
+      const about = linksOf(args.links);
+      let id = '';
+      ctx.change(who, (d) => {
+        id = addDecision(
+          d,
+          {
+            title,
+            body: opt(args, 'body') ?? '',
+            by: who,
+            question,
+            links: about,
+            supersedes,
+          },
+          ctx.now(),
+        );
+      });
+      return done({ id, path: `data/decisions/${id}.json` }, [{ kind: 'decision', id }], who);
+    }
+
+    case 'decisions': {
+      const query = (opt(args, 'query') ?? '').toLowerCase();
+      const docId = opt(args, 'document');
+      const doc = docId ? docOf(data, docId) : null;
+      const cancelled = supersededBy(data);
+      const limit = typeof args.limit === 'number' ? args.limit : 100;
+      return done(
+        listDecisions(data)
+          .filter((x) => !doc || x.links.some((l) => l.kind === 'document' && l.id === doc.id))
+          .filter((x) => !query || `${x.title}\n${x.body}`.toLowerCase().includes(query))
+          .slice(0, limit)
+          .map((x) => ({
+            ...x,
+            path: `data/decisions/${x.id}.json`,
+            ...(cancelled.has(x.id) ? { supersededBy: cancelled.get(x.id)!.id } : {}),
+          })),
+      );
+    }
+
+    case 'create_checks': {
+      const who = authorOf(args);
+      if (!Array.isArray(args.items) || !args.items.length || args.items.some((x) => typeof x !== 'string'))
+        throw new ToolError('bad_args', 'items — непустой список строк.');
+      const taskId = opt(args, 'task');
+      const found = taskId ? findTask(data, taskId) : null;
+      if (taskId && (!found || found.trashed)) throw new ToolError('not_found', `Задачи «${taskId}» нет.`);
+      const title = need(args, 'title');
+      let id = '';
+      ctx.change(who, (d) => {
+        const at = ctx.now();
+        id = addCheckList(
+          d,
+          {
+            title,
+            items: args.items as string[],
+            createdBy: who,
+            task: taskId,
+            session: opt(args, 'session'),
+          },
+          at,
+        );
+        if (found) {
+          updateTask(d, found.board.id, found.task.id, { checks: id });
+          touchTask(d, found.board.id, found.task.id, at);
+        }
+      });
+      const touched: Touched[] = [{ kind: 'checks', id }];
+      if (found) touched.push({ kind: 'board', id: found.board.id });
+      return done(
+        { id, path: `data/checks/${id}.json`, items: asCheckList(ctx.data().checks[id])!.items },
+        touched,
+        who,
+      );
+    }
+
+    case 'checks': {
+      const status = opt(args, 'status') ?? 'pending';
+      const task = opt(args, 'task');
+      return done(
+        listCheckLists(data)
+          .filter((l) => !task || l.task === task)
+          .filter(
+            (l) =>
+              status === 'all' ||
+              (status === 'pending' ? pendingIn(l) > 0 : l.items.some((x) => x.status === 'broken')),
+          )
+          .map((l) => ({
+            ...l,
+            path: `data/checks/${l.id}.json`,
+            counts: Object.fromEntries(
+              (['pending', 'works', 'broken', 'skipped'] as const).map((s) => [
+                s,
+                l.items.filter((x) => x.status === s).length,
+              ]),
+            ),
+          })),
+      );
     }
 
     case 'check':

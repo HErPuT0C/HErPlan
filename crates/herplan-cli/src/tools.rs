@@ -17,6 +17,9 @@ const READ_ONLY: &[&str] = &[
     "search",
     "read_graph",
     "tasks",
+    "questions",
+    "decisions",
+    "checks",
     "check",
     "render",
 ];

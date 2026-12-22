@@ -3,6 +3,7 @@
 // boards, cards and pictures, and what was changed outside since the owner last looked. HErPlan writes it (and
 // `herplan-cli index`); nobody else should. It is rebuilt from the project's data, so it is never out of step.
 
+import { listCheckLists, listDecisions, listQuestions, pendingIn, supersededBy } from '../collab/model';
 import type { ProjectData } from '../core/project/types';
 import { frontFields } from '../documents/front';
 import { bodyStart, documentFilePath, documentFileText, listDocuments } from '../documents/model';
@@ -61,6 +62,12 @@ export interface ProjectIndex {
   boards: { id: string; name: string; path: string; lists: { id: string; name: string; tasks: number }[] }[];
   entities: { id: string; type: string; name: string; path: string }[];
   assets: { path: string; size: number }[];
+  /** Questions to the owner (1.0, 7.1): open ones first. */
+  questions: { id: string; title: string; status: string; askedBy: string; path: string }[];
+  /** Decisions of the owner (7.2), the newest first. */
+  decisions: { id: string; title: string; at: string; supersededBy: string | null; path: string }[];
+  /** Lists of what to check in the game (7.3), with how many points are left and broken. */
+  checks: { id: string; title: string; task: string | null; pending: number; broken: number; path: string }[];
   outsideChanges: (OutsideMark & { kind: string; id: string | null })[];
 }
 
@@ -68,8 +75,18 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** What a file of the project is, and the id of its object. */
 export function objectOfFile(data: ProjectData, path: string): { kind: string; id: string | null } {
-  let m = /^data\/(graphs|entities|boards)\/([^/]+)\.json$/.exec(path);
-  if (m) return { kind: { graphs: 'graph', entities: 'entity', boards: 'board' }[m[1]]!, id: m[2] };
+  let m = /^data\/(graphs|entities|boards|questions|decisions|checks)\/([^/]+)\.json$/.exec(path);
+  if (m) {
+    const kinds: Record<string, string> = {
+      graphs: 'graph',
+      entities: 'entity',
+      boards: 'board',
+      questions: 'question',
+      decisions: 'decision',
+      checks: 'checks',
+    };
+    return { kind: kinds[m[1]], id: m[2] };
+  }
   if (path.startsWith('documents/') && path.endsWith('.md')) {
     const doc = listDocuments(data).find((d) => documentFilePath(d) === path);
     return { kind: 'document', id: doc?.id ?? null };
@@ -129,6 +146,7 @@ export function buildIndex(
     .filter((e): e is NonNullable<typeof e> => !!e)
     .map((e) => ({ id: e.id, type: e.type, name: e.name, path: `data/entities/${e.id}.json` }))
     .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const cancelled = supersededBy(data);
   return {
     format: 'herplan-index',
     version: 1,
@@ -140,6 +158,28 @@ export function buildIndex(
     boards,
     entities,
     assets: [...extra.assets].sort((a, b) => a.path.localeCompare(b.path)),
+    questions: listQuestions(data).map((q) => ({
+      id: q.id,
+      title: q.title,
+      status: q.status,
+      askedBy: q.askedBy,
+      path: `data/questions/${q.id}.json`,
+    })),
+    decisions: listDecisions(data).map((x) => ({
+      id: x.id,
+      title: x.title,
+      at: x.at,
+      supersededBy: cancelled.get(x.id)?.id ?? null,
+      path: `data/decisions/${x.id}.json`,
+    })),
+    checks: listCheckLists(data).map((l) => ({
+      id: l.id,
+      title: l.title,
+      task: l.task,
+      pending: pendingIn(l),
+      broken: l.items.filter((x) => x.status === 'broken').length,
+      path: `data/checks/${l.id}.json`,
+    })),
     outsideChanges: [...extra.outside]
       .sort((a, b) => a.path.localeCompare(b.path))
       .map((m) => ({ ...m, ...objectOfFile(data, m.path) })),

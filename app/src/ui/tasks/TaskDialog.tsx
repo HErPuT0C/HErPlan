@@ -1,7 +1,11 @@
 // The window of one task (F6-02…F6-04): title, the list it is in, labels, description, a checklist with its
 // progress, links to objects of the project. Every change is saved at once and can be undone.
 
-import { ArrowDown, ArrowUp, Link2, Plus, Settings2, Tag, Trash, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardCopy, Link2, Plus, Settings2, Tag, Trash, X } from 'lucide-react';
+import { STATUS_NAMES } from '../../collab/brief';
+import { asCheckList, pendingIn } from '../../collab/model';
+import { openCollab } from '../../state/navigation';
+import { copyBrief } from '../collab/brief';
 import { useState } from 'react';
 import type { ProjectData } from '../../core/project/types';
 import { useStore } from '../../core/useStore';
@@ -18,7 +22,10 @@ import {
   removeCheck,
   removeTaskLink,
   setCheck,
+  TASK_STATUSES,
+  taskStatus,
   toggleLabel,
+  touchTask,
   trashTask,
   updateTask,
 } from '../../tasks/model';
@@ -39,8 +46,19 @@ export function TaskDialog({ project, id, onClose }: { project: OpenProject; id:
   const [item, setItem] = useState('');
   if (!found || found.trashed) return null;
   const { board, list, task } = found;
+  // Every change also says when the task was changed last (1.0).
   const change = (label: string, recipe: (d: ProjectData) => void, merge?: string) =>
-    !readOnly && store.dispatch(label, recipe, merge ? { mergeKey: `task:${id}:${merge}` } : {});
+    !readOnly &&
+    store.dispatch(
+      label,
+      (d) => {
+        recipe(d);
+        touchTask(d, board.id, id);
+      },
+      merge ? { mergeKey: `task:${id}:${merge}` } : {},
+    );
+  const status = taskStatus(list, task);
+  const checks = task.checks ? asCheckList(data.checks[task.checks]) : null;
   const labels = listLabels(data);
   const shown = task.labels.map((l) => labels.find((x) => x.id === l)).filter((x) => x !== undefined);
   const { done, total } = progress(task);
@@ -88,6 +106,13 @@ export function TaskDialog({ project, id, onClose }: { project: OpenProject; id:
               {t('tasks.toTrash')}
             </Button>
           )}
+          <Button
+            icon={<ClipboardCopy size={14} />}
+            title={t('brief.hint')}
+            onClick={() => void copyBrief(project, { kind: 'task', id })}
+          >
+            {t('task.button')}
+          </Button>
           <Button variant="primary" onClick={onClose}>
             {t('common.done')}
           </Button>
@@ -124,8 +149,56 @@ export function TaskDialog({ project, id, onClose }: { project: OpenProject; id:
               ))}
             </select>
           </label>
+          <label className="task-meta-item">
+            <span className="muted small">{t('tasks.assignee')}</span>
+            <input
+              className="input"
+              list={`task-assignees-${id}`}
+              value={task.assignee ?? ''}
+              placeholder={t('tasks.assigneeNone')}
+              aria-label={t('tasks.assignee')}
+              disabled={readOnly}
+              onChange={(e) =>
+                change(
+                  t('tasks.step.edit'),
+                  (d) => updateTask(d, board.id, id, { assignee: e.target.value }),
+                  'assignee',
+                )
+              }
+            />
+            <datalist id={`task-assignees-${id}`}>
+              <option value="owner" />
+              <option value="claude" />
+            </datalist>
+          </label>
+          <label className="task-meta-item">
+            <span className="muted small">{t('tasks.status')}</span>
+            <select
+              className="input select"
+              value={task.status ?? ''}
+              disabled={readOnly}
+              aria-label={t('tasks.status')}
+              onChange={(e) =>
+                change(t('tasks.step.edit'), (d) => updateTask(d, board.id, id, { status: e.target.value }))
+              }
+            >
+              <option value="">
+                {!task.status && status
+                  ? t('tasks.status.fromList', { status: t(STATUS_NAMES[status]) })
+                  : t('tasks.status.none')}
+              </option>
+              {TASK_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {t(STATUS_NAMES[s])}
+                </option>
+              ))}
+            </select>
+          </label>
           {task.createdAt && (
             <span className="muted small">{t('tasks.created', { date: formatDate(Date.parse(task.createdAt)) })}</span>
+          )}
+          {task.updatedAt && (
+            <span className="muted small">{t('tasks.updated', { date: formatDate(Date.parse(task.updatedAt)) })}</span>
           )}
         </div>
 
@@ -270,7 +343,7 @@ export function TaskDialog({ project, id, onClose }: { project: OpenProject; id:
             {task.links.map((l) => {
               const name = taskLinkLabel(data, l);
               return (
-                <span key={`${l.kind}:${l.id}`} className="chip task-link">
+                <span key={`${l.kind}:${l.id}:${l.anchor ?? ''}`} className="chip task-link">
                   <button
                     type="button"
                     className={['entity-link', name === null && 'text-warning'].filter(Boolean).join(' ')}
@@ -301,6 +374,62 @@ export function TaskDialog({ project, id, onClose }: { project: OpenProject; id:
               </Button>
             )}
           </div>
+        </section>
+
+        <section className="task-section" aria-label={t('tasks.agent')}>
+          <h3 className="insp-heading">{t('tasks.agent')}</h3>
+          <div className="task-agent">
+            <label className="task-meta-item">
+              <span className="muted small">{t('tasks.session')}</span>
+              <input
+                className="input"
+                value={task.session ?? ''}
+                disabled={readOnly}
+                aria-label={t('tasks.session')}
+                onChange={(e) =>
+                  change(
+                    t('tasks.step.edit'),
+                    (d) => updateTask(d, board.id, id, { session: e.target.value }),
+                    'session',
+                  )
+                }
+              />
+            </label>
+            <label className="task-meta-item">
+              <span className="muted small">{t('tasks.checks')}</span>
+              {checks ? (
+                <button
+                  type="button"
+                  className="entity-link"
+                  onClick={() => {
+                    onClose();
+                    openCollab('checks', { id: checks.id });
+                  }}
+                >
+                  {t('tasks.checks.open', {
+                    title: checks.title || t('story.untitled'),
+                    done: checks.items.length - pendingIn(checks),
+                    total: checks.items.length,
+                  })}
+                </button>
+              ) : (
+                <span className="muted small">{t('tasks.checks.none')}</span>
+              )}
+            </label>
+          </div>
+          <label className="insp-heading" htmlFor={`task-result-${id}`}>
+            {t('tasks.result')}
+          </label>
+          <textarea
+            id={`task-result-${id}`}
+            className="input textarea"
+            rows={2}
+            value={task.result ?? ''}
+            disabled={readOnly}
+            onChange={(e) =>
+              change(t('tasks.step.edit'), (d) => updateTask(d, board.id, id, { result: e.target.value }), 'result')
+            }
+          />
         </section>
       </div>
 

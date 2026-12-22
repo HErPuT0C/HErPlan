@@ -3,8 +3,16 @@
 
 import { newId } from '../core/ids';
 
-export type ModuleKind = 'map' | 'story' | 'database' | 'documents' | 'tasks' | 'assets';
-export const MODULE_KINDS: readonly ModuleKind[] = ['map', 'story', 'database', 'documents', 'tasks', 'assets'];
+export type ModuleKind = 'map' | 'story' | 'database' | 'documents' | 'tasks' | 'assets' | 'collab';
+export const MODULE_KINDS: readonly ModuleKind[] = [
+  'map',
+  'story',
+  'database',
+  'documents',
+  'tasks',
+  'assets',
+  'collab',
+];
 
 export const HOME = 'home';
 export const WORKSPACE_FILE = '.herplan/workspace.json';

@@ -30,6 +30,9 @@ export function newProject({ name, description = '', appVersion, now = new Date(
     entities: {},
     graphs: {},
     boards: {},
+    questions: {},
+    decisions: {},
+    checks: {},
     documentMeta: { folders: [] },
     documents: {},
   };

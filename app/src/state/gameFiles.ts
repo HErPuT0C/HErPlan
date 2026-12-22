@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { atom } from '../core/atom';
 import { useAtom } from '../core/useStore';
 import { platform } from '../platform';
+import { GAME_VALUES_FILE, parseGameValues, type GameValues } from '../collab/gameValues';
 import { EMPTY_PALETTE, PALETTE_FILE, parsePalette, type Palette } from '../story/palette';
 import { forgetImages, forgetSounds } from '../ui/story/gameAssets';
 import { IMPORT_FILE, parseImport, type ImportStatus } from '../story/transfer';
@@ -23,6 +24,9 @@ export interface GameFiles {
   /** Lines in the game's other languages, by line or option id. */
   translations: Translations;
   translationsOk: boolean;
+  /** Numbers from the game for documents (1.0): data/game_values.json; null when there is none. */
+  values: GameValues | null;
+  valuesOk: boolean;
 }
 
 const NONE: GameFiles = {
@@ -34,6 +38,8 @@ const NONE: GameFiles = {
   statusOk: true,
   translations: {},
   translationsOk: true,
+  values: null,
+  valuesOk: true,
 };
 
 export const gameFiles = atom<GameFiles>(NONE);
@@ -49,10 +55,11 @@ export async function loadGameFiles(dir: string): Promise<void> {
     platform()
       .readProjectFile(dir, path)
       .catch(() => null);
-  const [paletteText, statusText, translationsText] = await Promise.all([
+  const [paletteText, statusText, translationsText, valuesText] = await Promise.all([
     read(PALETTE_FILE),
     read(IMPORT_FILE),
     read(TRANSLATIONS_FILE),
+    read(GAME_VALUES_FILE),
   ]);
   // Another project was opened meanwhile.
   if (reading !== dir) return;
@@ -64,6 +71,7 @@ export async function loadGameFiles(dir: string): Promise<void> {
   const palette = parsePalette(paletteText);
   const status = parseImport(statusText);
   const translations = parseTranslations(translationsText);
+  const values = parseGameValues(valuesText);
   const next: GameFiles = {
     dir,
     palette: palette.palette,
@@ -73,6 +81,8 @@ export async function loadGameFiles(dir: string): Promise<void> {
     statusOk: status.ok,
     translations: translations.translations,
     translationsOk: translations.ok,
+    values: values.values,
+    valuesOk: values.ok,
   };
   // The same content: keep the same object, so nothing is drawn again.
   if (JSON.stringify(next) !== JSON.stringify(gameFiles.get())) gameFiles.set(next);

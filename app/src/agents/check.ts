@@ -21,6 +21,8 @@ import { allGraphs, findNode } from '../story/model';
 import { PALETTE_FILE, parsePalette } from '../story/palette';
 import { REF_NODE, refLabel, refOf } from '../map/model';
 import { asBoard } from '../tasks/model';
+import { asCheckList, asDecision, asQuestion, type CollabLink } from '../collab/model';
+import { GAME_VALUES_FILE, parseGameValues, valueKeysIn } from '../collab/gameValues';
 import { problemText } from '../ui/story/messages';
 
 export type LintCode =
@@ -43,6 +45,10 @@ export type LintCode =
   | 'linkNoSection'
   | 'assetMissing'
   | 'refNowhere'
+  | 'linkOf'
+  | 'valueUnknown'
+  | 'valuesMissing'
+  | 'valuesDamaged'
   | 'assetUnused';
 
 const LINT: Record<LintCode, { key: MessageKey; severity: Severity }> = {
@@ -65,6 +71,10 @@ const LINT: Record<LintCode, { key: MessageKey; severity: Severity }> = {
   linkNoSection: { key: 'lint.linkNoSection', severity: 'error' },
   assetMissing: { key: 'lint.assetMissing', severity: 'error' },
   refNowhere: { key: 'lint.refNowhere', severity: 'error' },
+  linkOf: { key: 'lint.linkOf', severity: 'warning' },
+  valueUnknown: { key: 'lint.valueUnknown', severity: 'error' },
+  valuesMissing: { key: 'lint.valuesMissing', severity: 'warning' },
+  valuesDamaged: { key: 'lint.valuesDamaged', severity: 'error' },
   assetUnused: { key: 'lint.assetUnused', severity: 'info' },
 };
 
@@ -254,6 +264,70 @@ export function checkFiles(input: CheckInput): LintProblem[] {
         add('linkNowhere', file, doc.id, { target });
       }
     }
+  }
+
+  // Questions, decisions, lists of what to check (1.0, 7.1–7.3): the id is the file's name; what they point at exists.
+  const linked = (l: CollabLink): boolean => {
+    switch (l.kind) {
+      case 'document': {
+        const d = listDocuments(data).find((x) => x.id === l.id);
+        return !!d && (!l.anchor || !!findSection(d, l.anchor));
+      }
+      case 'graph':
+        return !!data.graphs[l.id];
+      case 'node':
+        return exists('node', l.id);
+      case 'entity':
+        return !!data.entities[l.id];
+      case 'task':
+        return taskExists(data, l.id);
+      case 'asset':
+        return input.assets.includes(l.id);
+      case 'question':
+        return !!data.questions[l.id];
+      case 'decision':
+        return !!data.decisions[l.id];
+    }
+  };
+  for (const [key, folder, as] of [
+    ['questions', 'data/questions', asQuestion],
+    ['decisions', 'data/decisions', asDecision],
+    ['checks', 'data/checks', asCheckList],
+  ] as const) {
+    for (const [fileId, raw] of Object.entries(data[key])) {
+      const file = `${folder}/${fileId}.json`;
+      if (typeof raw.id !== 'string') {
+        add('missingField', file, fileId, { field: 'id' });
+        continue;
+      }
+      if (raw.id !== fileId) add('idMismatch', file, fileId, { id: raw.id });
+      const x = as(raw);
+      const links = x && 'links' in x ? (x.links as CollabLink[]) : [];
+      for (const l of links) {
+        if (!linked(l)) add('linkOf', file, fileId, { target: `${l.kind}:${l.id}${l.anchor ? `#${l.anchor}` : ''}` });
+      }
+      if (x && 'supersedes' in x && x.supersedes && !data.decisions[x.supersedes as string])
+        add('linkOf', file, fileId, { target: `decision:${x.supersedes}` });
+      if (x && 'task' in x && x.task && !taskExists(data, x.task as string))
+        add('linkOf', file, fileId, { target: `task:${x.task}` });
+    }
+  }
+
+  // Numbers from the game in documents (7.5): every {{key}} is in data/game_values.json.
+  const valuesText = input.files.find((f) => f.path === GAME_VALUES_FILE)?.text ?? null;
+  const values = parseGameValues(valuesText);
+  if (!values.ok) add('valuesDamaged', GAME_VALUES_FILE, null);
+  let valuesTold = false;
+  for (const doc of listDocuments(data)) {
+    const keys = valueKeysIn(doc.body);
+    if (!keys.length || !values.ok) continue;
+    if (!values.values) {
+      if (!valuesTold) add('valuesMissing', documentFilePath(doc), doc.id);
+      valuesTold = true;
+      continue;
+    }
+    for (const key of keys)
+      if (!(key in values.values.values)) add('valueUnknown', documentFilePath(doc), doc.id, { key }, key);
   }
 
   // The story checks of the program, and the checks of a dialogue carried over into the game.

@@ -19,6 +19,9 @@ export const COLLECTIONS = {
   entities: 'data/entities',
   graphs: 'data/graphs',
   boards: 'data/boards',
+  questions: 'data/questions',
+  decisions: 'data/decisions',
+  checks: 'data/checks',
 } as const;
 
 type SingleKey = keyof typeof SINGLE_FILES;

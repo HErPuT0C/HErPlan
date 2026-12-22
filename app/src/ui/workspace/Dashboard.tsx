@@ -1,3 +1,4 @@
+import { openQuestions, pendingChecks } from '../../collab/model';
 import { History } from 'lucide-react';
 import { useStore } from '../../core/useStore';
 import { formatDate, t } from '../../i18n';
@@ -18,6 +19,8 @@ export function Dashboard({
   view: 'cards' | 'list';
 }) {
   const meta = useStore(project.store, (s) => s.meta);
+  // What waits for the owner (1.0): open questions of agents and points to check in the game.
+  const waiting = useStore(project.store, (s) => openQuestions(s) + pendingChecks(s));
   return (
     <div className="dashboard">
       <section className="dash-hero">
@@ -52,6 +55,9 @@ export function Dashboard({
                     <span className="module-name">{t(m.title)}</span>
                     <span className="module-desc">{t(m.description)}</span>
                   </span>
+                  {kind === 'collab' && waiting > 0 && (
+                    <span className="module-badge">{t('collab.waiting', { count: waiting })}</span>
+                  )}
                   {m.release && (
                     <span className="module-badge">
                       {t(m.partial ? 'module.fullIn' : 'module.comingIn', { version: m.release })}

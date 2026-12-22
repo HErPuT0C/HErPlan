@@ -414,3 +414,26 @@
 .label-symbol {
   font-family: var(--font-ui), 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji';
 }
+
+/* The status of a task (1.0). */
+.task-card-status {
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.task-card-status.is-doing {
+  background: var(--accent-soft);
+}
+.task-card-status.is-done {
+  color: var(--success);
+}
+.task-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.task-agent .task-meta-item {
+  flex: 1 1 220px;
+}

@@ -12,6 +12,8 @@ import { sectionSpan, sectionText, writeSection } from './docEdit';
 import { patchGraph } from './graphPatch';
 import { renderGraph } from './render';
 import { callTool, type AgentProject } from './session';
+import { answerQuestion } from '../collab/model';
+import { addBoard } from '../tasks/model';
 
 const DOC =
   '# Диздок {#top}\n\nТекст.\n\n## Механики {#mech01}\n\nБой.\n\n### Удары\n\nСильные.\n\n## Враги\n\nПока пусто.\n';
@@ -177,6 +179,126 @@ describe('tools of the connector', () => {
     expect(n.y).toBeGreaterThan(320);
     expect(g.groups[0].members).toContain(n.id);
     expect(g.groups[0].y + g.groups[0].h).toBeGreaterThanOrEqual(n.y + n.h);
+  });
+});
+
+describe('questions, decisions, what to check and fields of tasks (spec "ИИ-агенты" 7.1–7.4)', () => {
+  it('asks the owner, sees the answer, records a decision that cancels an older one', async () => {
+    const { p, disk, store, marks } = open(project());
+    const bad = await callTool(p, 'ask', { title: 'Так?', options: ['Да'], recommended: 'z', author: 'claude' });
+    expect(bad).toMatchObject({ ok: false, error: { code: 'bad_args' } });
+    expect(Object.keys(store.getState().questions)).toEqual([]);
+    const asked = await ok(p, 'ask', {
+      title: 'Броня снижает урон вдвое?',
+      body: 'Сейчас — на треть.',
+      options: [{ text: 'Да' }, { id: 'keep', text: 'Оставить треть' }],
+      recommended: 'keep',
+      links: [{ kind: 'document', id: 'd1', anchor: 'mech01' }],
+      author: 'claude',
+    });
+    expect(asked.path).toBe(`data/questions/${String(asked.id)}.json`);
+    const file = JSON.parse(disk.get(asked.path as string)!) as Record<string, unknown>;
+    expect(file).toMatchObject({
+      title: 'Броня снижает урон вдвое?',
+      options: [
+        { id: 'a', text: 'Да' },
+        { id: 'keep', text: 'Оставить треть' },
+      ],
+      recommended: 'keep',
+      status: 'open',
+      answer: null,
+      askedBy: 'claude',
+      links: [{ kind: 'document', id: 'd1', anchor: 'mech01' }],
+    });
+    // A question is not an edit of the owner's files: no "changed outside" mark for it.
+    expect(marks).toEqual([]);
+    expect(((await ok(p, 'questions', {})) as unknown as unknown[]).length).toBe(1);
+
+    // The owner answers in HErPlan.
+    store.dispatch('ответ', (d) => {
+      answerQuestion(
+        d,
+        asked.id as string,
+        { option: 'keep', text: '', by: 'owner', decide: true },
+        '2026-12-01T10:00:00Z',
+      );
+    });
+    const answered = (await ok(p, 'questions', { status: 'answered' })) as unknown as {
+      answer: { option: string; decision: string };
+    }[];
+    expect(answered[0].answer.option).toBe('keep');
+    const first = answered[0].answer.decision;
+    const next = await ok(p, 'add_decision', {
+      title: 'Броня снижает урон на четверть',
+      supersedes: first,
+      links: [{ kind: 'document', id: 'd1' }],
+      author: 'claude',
+    });
+    const list = (await ok(p, 'decisions', { document: 'Диздок' })) as unknown as {
+      id: string;
+      supersededBy?: string;
+    }[];
+    expect(list.map((x) => x.id)).toEqual([next.id, first]);
+    expect(list[1].supersededBy).toBe(next.id);
+    const missing = await callTool(p, 'add_decision', { title: 'x', supersedes: 'nope', author: 'claude' });
+    expect(missing).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('makes a list to check for a task and changes the new fields of a task', async () => {
+    const data = project();
+    const board = addBoard(data, 'План', ['Сделать', 'Готово']);
+    const { p, disk } = open(data);
+    const made = await ok(p, 'create_task', {
+      board: 'План',
+      title: 'Броня',
+      assignee: 'claude',
+      links: [{ kind: 'document', id: 'd1', anchor: 'mech01' }],
+      author: 'claude',
+    });
+    const checks = await ok(p, 'create_checks', {
+      title: 'Броня в бою',
+      items: ['Надеть шлем', 'Получить удар: урон меньше'],
+      task: made.id,
+      session: 'claude/armor',
+      author: 'claude',
+    });
+    expect(JSON.parse(disk.get(`data/checks/${String(checks.id)}.json`)!)).toMatchObject({
+      createdBy: 'claude',
+      task: made.id,
+      session: 'claude/armor',
+      items: [
+        { id: '1', text: 'Надеть шлем', status: 'pending', note: '', at: null },
+        { id: '2', status: 'pending' },
+      ],
+    });
+    const tasks = (await ok(p, 'tasks', { board: 'План' })) as unknown as {
+      lists: { tasks: { id: string; rev: string; checks: string; links: unknown[] }[] }[];
+    }[];
+    const task = tasks[0].lists[0].tasks[0];
+    expect(task).toMatchObject({ checks: checks.id, links: [{ kind: 'document', id: 'd1', anchor: 'mech01' }] });
+    const wrong = await callTool(p, 'update_task', {
+      id: made.id,
+      fields: { color: 'red' },
+      base_rev: task.rev,
+      author: 'claude',
+    });
+    expect(wrong).toMatchObject({ ok: false, error: { code: 'bad_args' } });
+    const updated = await ok(p, 'update_task', {
+      id: made.id,
+      fields: { status: 'done', result: 'Броня работает', assignee: '' },
+      base_rev: task.rev,
+      author: 'claude',
+    });
+    expect(updated.status).toBe('done');
+    const saved = JSON.parse(disk.get(`data/boards/${board}.json`)!) as {
+      lists: { tasks: Record<string, unknown>[] }[];
+    };
+    const t = saved.lists[0].tasks[0];
+    expect(t).toMatchObject({ status: 'done', result: 'Броня работает', checks: checks.id });
+    expect('assignee' in t).toBe(false);
+    expect(typeof t.updatedAt).toBe('string');
+    expect(((await ok(p, 'checks', {})) as unknown as unknown[]).length).toBe(1);
+    expect(((await ok(p, 'checks', { status: 'broken' })) as unknown as unknown[]).length).toBe(0);
   });
 });
 
