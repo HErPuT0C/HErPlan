@@ -53,9 +53,8 @@ pub use paths::{require_absolute, validate_rel_path, PROJECT_FILE};
 pub use settings::{load_settings, save_report, save_settings, SETTINGS_FILE};
 pub use snapshot::{read_project, read_project_file, read_project_untouched};
 pub use store::{
-    create_snapshot, is_snapshot, list_snapshots, migrate_zip, migrate_zips, prune_snapshots,
-    restore_snapshot, snapshot_file, snapshot_if_changed, store_dir, store_objects, stored_object,
-    SnapshotEntry,
+    create_snapshot, is_snapshot, list_snapshots, migrate_zip, prune_snapshots, restore_snapshot,
+    snapshot_file, snapshot_if_changed, store_dir, store_objects, stored_object, SnapshotEntry,
 };
 pub use watch::{
     folder_changes, folder_state, ChangeGatherer, ChangeKind, FileChange, FolderChanges,

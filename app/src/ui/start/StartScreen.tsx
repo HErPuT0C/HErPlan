@@ -1,15 +1,17 @@
 import { FileArchive, FolderInput, FolderOpen, FolderSearch, GraduationCap, Plus, Settings, Trash } from 'lucide-react';
 import { useState } from 'react';
 import { useAtom } from '../../core/useStore';
-import { formatDate, t } from '../../i18n';
+import { formatDate, t, type MessageKey } from '../../i18n';
 import { platform } from '../../platform';
-import { openProject, type OpenResult } from '../../state/project';
+import { baseName } from '../../platform/paths';
+import { openingProject, openProject, type OpenResult, type OpenStep } from '../../state/project';
 import { settings, updateSettings, withoutRecent, type RecentProject } from '../../state/settings';
 import { Logo } from '../brand/Logo';
-import { Button, EmptyState, IconButton, MenuButton, toast, useContextMenu } from '../components';
+import { Button, EmptyState, IconButton, MenuButton, Spinner, toast, useContextMenu } from '../components';
 import { errorText } from '../errors';
 import { Cover } from '../project/Cover';
 import { RecoveryDialog, type RecoveryRequest } from '../project/RecoveryDialog';
+import { ReportDialog } from '../report/ReportDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { useAsync } from '../useAsync';
 import { CreateProjectDialog } from './CreateProjectDialog';
@@ -29,6 +31,7 @@ export function StartScreen() {
   const [recovery, setRecovery] = useState<RecoveryRequest | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tutorial, setTutorial] = useState(false);
+  const [report, setReport] = useState(false);
 
   const handleResult = (result: OpenResult) => {
     if (result.ok) {
@@ -46,7 +49,14 @@ export function StartScreen() {
       return;
     }
     const { failure, dir } = result;
-    if (failure.kind === 'project-json-damaged') setRecovery({ dir, issues: failure.issues, blocking: true });
+    if (failure.kind === 'superseded') return;
+    if (failure.kind === 'unexpected')
+      toast({
+        kind: 'error',
+        text: t('open.unexpected', { reason: failure.reason }),
+        action: { label: t('report.title'), run: () => setReport(true) },
+      });
+    else if (failure.kind === 'project-json-damaged') setRecovery({ dir, issues: failure.issues, blocking: true });
     else if (failure.kind === 'platform') toast({ kind: 'error', text: errorText(failure.error) });
     else if (failure.kind === 'no-migration')
       toast({ kind: 'error', text: t('open.noMigration', { version: failure.from }) });
@@ -146,12 +156,36 @@ export function StartScreen() {
 
       <footer className="start-footer muted small">{versionText()}</footer>
 
+      <Opening recent={recentProjects} />
       <CreateProjectDialog open={creating} onClose={() => setCreating(false)} />
       <ImportDialog source={importing} onClose={() => setImporting(null)} />
       <RecoveryDialog request={recovery} onClose={() => setRecovery(null)} />
+      <ReportDialog open={report} onClose={() => setReport(false)} />
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <Welcome />
     </div>
+  );
+}
+
+const STEP_TEXT: Record<OpenStep, MessageKey> = {
+  read: 'open.step.read',
+  copy: 'open.step.copy',
+  tidy: 'open.step.tidy',
+};
+
+/** What HErPlan does while a project takes long to open (1.0.1); shown by CSS only after a moment. */
+function Opening({ recent }: { recent: RecentProject[] }) {
+  const opening = useAtom(openingProject);
+  if (!opening) return null;
+  const name = recent.find((r) => r.path === opening.dir)?.name || baseName(opening.dir);
+  return (
+    <p className="start-opening" role="status">
+      <Spinner />
+      <span>
+        <b>{t('open.opening', { name })}</b> {t(STEP_TEXT[opening.step])}{' '}
+        <span className="muted">{t('open.otherWay')}</span>
+      </span>
+    </p>
   );
 }
 

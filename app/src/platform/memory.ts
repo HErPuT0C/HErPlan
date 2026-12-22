@@ -640,8 +640,13 @@ export class MemoryPlatform implements Platform {
     return this.createBackup(dir, 'auto', null, reason);
   }
 
-  async migrateBackups(): Promise<number> {
-    return 0;
+  // The web build has no store: its versions are archives, and there is nothing to move.
+  async legacyBackups(): Promise<BackupInfo[]> {
+    return [];
+  }
+
+  async migrateBackup(_dir: string, _kind: BackupKind, name: string): Promise<BackupInfo> {
+    fail('not-found', 'version not found', name);
   }
 
   async backupFile(dir: string, name: string, path: string): Promise<string | null> {

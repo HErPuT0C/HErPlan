@@ -44,7 +44,7 @@ pub struct SnapshotEntry {
 }
 
 /// `backups/snapshots/<name>.json`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     format: String,
@@ -153,7 +153,8 @@ fn current_files(
     // A store folder of another name inside the project is not part of it.
     let own = store_dir(dir);
     for found in project_content(dir)? {
-        if found.abs.starts_with(&own) {
+        // Neither is git's own history: a restore never touches it, and copying it takes long.
+        if found.abs.starts_with(&own) || found.rel.starts_with(".git/") {
             continue;
         }
         if found.is_dir {
@@ -525,7 +526,8 @@ fn unpack(store: &Path, manifest: &Manifest, into: &Path) -> Result<()> {
 }
 
 /// Moves a zip backup of HErPlan before 1.0 into the store as a snapshot with the zip's time and label, checks
-/// that every file of the zip came in, then deletes the zip (and the label file of a manual version).
+/// that every file of the zip came in, then deletes the zip (and the label file of a manual version). The zip
+/// is read straight into the store: unpacking it into files first took seconds per copy on Windows.
 pub fn migrate_zip(dir: &Path, kind: BackupKind, name: &str) -> Result<BackupInfo> {
     require_project(dir)?;
     let store = store_dir(dir);
@@ -534,17 +536,15 @@ pub fn migrate_zip(dir: &Path, kind: BackupKind, name: &str) -> Result<BackupInf
     let depth = archive
         .project_depth()
         .ok_or_else(|| StorageError::bad_archive("the backup has no project.json", &zip_path))?;
-    let cache = dir.join(".herplan");
-    fs::create_dir_all(&cache).at(&cache)?;
-    let (unpacked, _) = work_dirs(&cache);
-    fs::create_dir(&unpacked).at(&unpacked)?;
-    let read = archive
-        .extract(depth, &unpacked)
-        .and_then(|()| current_files(&unpacked, Some(&store)));
-    let _ = fs::remove_dir_all(&unpacked);
-    let (files, dirs) = read?;
-    for entry in files.values() {
-        get_object(&store, &entry.hash)?;
+    let mut files = BTreeMap::new();
+    let dirs = archive.read_files(depth, |rel, bytes| {
+        let hash = put_object(&store, bytes)?;
+        let size = bytes.len() as u64;
+        files.insert(rel, SnapshotEntry { hash, size });
+        Ok(())
+    })?;
+    for hash in files.values().map(|e| &e.hash).collect::<BTreeSet<_>>() {
+        get_object(&store, hash)?;
     }
     let manifest = Manifest {
         format: SNAPSHOT_FORMAT.into(),
@@ -556,25 +556,28 @@ pub fn migrate_zip(dir: &Path, kind: BackupKind, name: &str) -> Result<BackupInf
         files,
         dirs,
     };
-    let target = free_name(&snapshots_dir(&store), name.get(..20).unwrap_or(name));
-    write_manifest(&store, &target, &manifest)?;
-    read_manifest(&store, &target)?;
+    let stamp = name.get(..20).unwrap_or(name);
+    let target = match moved_before(&store, stamp, &manifest) {
+        Some(existing) => existing,
+        None => {
+            let target = free_name(&snapshots_dir(&store), stamp);
+            write_manifest(&store, &target, &manifest)?;
+            read_manifest(&store, &target)?;
+            target
+        }
+    };
     delete_legacy_zip(dir, kind, name)?;
     Ok(info(&target, &manifest))
 }
 
-/// Moves every zip of HErPlan before 1.0 into the store, oldest first. A zip that cannot be read stays where
-/// it is. Returns how many were moved.
-pub fn migrate_zips(dir: &Path) -> Result<u32> {
-    let mut zips = crate::backup::list_backups(dir)?;
-    zips.reverse();
-    let mut moved = 0;
-    for zip in zips {
-        if migrate_zip(dir, zip.kind, &zip.name).is_ok() {
-            moved += 1;
-        }
-    }
-    Ok(moved)
+/// The snapshot a zip already became: HErPlan was closed, or the zip could not be deleted, right after the
+/// snapshot was written.
+fn moved_before(store: &Path, stamp: &str, manifest: &Manifest) -> Option<String> {
+    std::iter::once(stamp.to_owned())
+        .chain((2u32..).map(|n| format!("{stamp}-{n}")))
+        .map_while(|name| read_manifest(store, &name).ok().map(|m| (name, m)))
+        .find(|(_, m)| m == manifest)
+        .map(|(name, _)| name)
 }
 
 #[cfg(test)]
@@ -814,6 +817,71 @@ mod tests {
             fs::read_to_string(dir.join("documents/Диздок.md")).unwrap(),
             "# v1"
         );
+    }
+
+    #[test]
+    fn a_moved_zip_holds_what_the_project_held() {
+        let tmp = project();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("documents/Пустая/Глубже")).unwrap();
+        fs::write(dir.join("assets/a.bin"), [0u8, 1, 2, 255]).unwrap();
+        let now = create_snapshot(dir, BackupKind::Auto, None, None).unwrap();
+        let zip = crate::backup::create_backup(dir, BackupKind::Manual, Some("v")).unwrap();
+        let moved = migrate_zip(dir, BackupKind::Manual, &zip.name).unwrap();
+        let store = store_dir(dir);
+        let (a, b) = (
+            read_manifest(&store, &now.name).unwrap(),
+            read_manifest(&store, &moved.name).unwrap(),
+        );
+        assert_eq!(a.files, b.files);
+        assert_eq!(a.dirs, b.dirs);
+        assert!(b.dirs.contains(&"documents/Пустая/Глубже".to_owned()));
+        // Nothing is unpacked beside the project on the way.
+        assert_eq!(fs::read_dir(dir.join(".herplan")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_zip_moved_twice_makes_one_snapshot() {
+        let tmp = project();
+        let dir = tmp.path();
+        let zip = crate::backup::create_backup(dir, BackupKind::Auto, None).unwrap();
+        let path = dir.join("backups/auto").join(format!("{}.zip", zip.name));
+        let bytes = fs::read(&path).unwrap();
+        let first = migrate_zip(dir, BackupKind::Auto, &zip.name).unwrap();
+        // The program was closed after the snapshot was written and before the zip was deleted.
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let again = migrate_zip(dir, BackupKind::Auto, &zip.name).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(list_snapshots(dir).unwrap().len(), 1);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn leaves_a_damaged_zip_where_it_is() {
+        let tmp = project();
+        let dir = tmp.path();
+        let path = dir.join("backups/auto/2026-10-18T09-40-00Z.zip");
+        fs::write(&path, b"not a zip").unwrap();
+        assert!(migrate_zip(dir, BackupKind::Auto, "2026-10-18T09-40-00Z").is_err());
+        assert!(path.exists());
+        assert!(list_snapshots(dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn leaves_git_history_out_of_snapshots() {
+        let tmp = project();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join(".git/objects/ab")).unwrap();
+        fs::write(dir.join(".git/objects/ab/cd"), b"object").unwrap();
+        fs::write(dir.join(".gitignore"), b"backups/").unwrap();
+        let first = create_snapshot(dir, BackupKind::Auto, None, None).unwrap();
+        let of = |rel: &str| snapshot_file(dir, &first.name, rel).unwrap();
+        assert!(of(".git/objects/ab/cd").is_none());
+        assert!(of(".gitignore").is_some());
+        // A commit alone makes no new snapshot.
+        fs::write(dir.join(".git/objects/ab/ef"), b"another").unwrap();
+        assert!(snapshot_if_changed(dir, "start").unwrap().is_none());
     }
 
     #[test]

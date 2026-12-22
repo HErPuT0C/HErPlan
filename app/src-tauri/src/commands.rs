@@ -5,7 +5,7 @@
 //! camelCase argument names of the interface (`destDir`) to these snake_case parameters.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,21 +22,51 @@ use crate::portable;
 
 type CommandResult<T> = Result<T, StorageError>;
 
-/// One disk operation at a time. On Windows a file being zipped by a backup cannot be replaced
-/// by a save at the same moment, so operations are queued instead of failing.
-static DISK: Mutex<()> = Mutex::new(());
+type Queue = Arc<Mutex<()>>;
 
-async fn blocking<T, F>(work: F) -> CommandResult<T>
+/// Disk operations on one folder take turns. On Windows a file being copied by a backup cannot be replaced by a
+/// save at the same moment, so operations on a project are queued instead of failing. Every folder has a queue
+/// of its own (1.0.1): long work on one project must not hold up another project, the settings or the start
+/// screen.
+static QUEUES: Mutex<Option<HashMap<PathBuf, Queue>>> = Mutex::new(None);
+
+/// The queue of a folder (or of a file outside projects), however its path is written.
+fn queue_of(folder: &Path) -> Queue {
+    let mut key: PathBuf = folder.components().collect();
+    if cfg!(windows) {
+        key = PathBuf::from(key.to_string_lossy().to_lowercase());
+    }
+    QUEUES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+/// Disk work in its turn in `queue`.
+async fn blocking<T, F>(queue: Queue, work: F) -> CommandResult<T>
 where
     F: FnOnce() -> CommandResult<T> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _turn = DISK.lock().unwrap_or_else(PoisonError::into_inner);
+    unqueued(move || {
+        let _turn = queue.lock().unwrap_or_else(PoisonError::into_inner);
         work()
     })
     .await
-    .map_err(shell_error)?
+}
+
+/// Disk work that waits for nothing: a look that changes no files.
+async fn unqueued<T, F>(work: F) -> CommandResult<T>
+where
+    F: FnOnce() -> CommandResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(shell_error)?
 }
 
 fn shell_error(err: tauri::Error) -> StorageError {
@@ -58,13 +88,13 @@ fn settings_dir(app: &AppHandle) -> CommandResult<PathBuf> {
 #[tauri::command]
 pub async fn settings_load(app: AppHandle) -> CommandResult<Option<String>> {
     let dir = settings_dir(&app)?;
-    blocking(move || storage::load_settings(&dir)).await
+    blocking(queue_of(&dir), move || storage::load_settings(&dir)).await
 }
 
 #[tauri::command]
 pub async fn settings_save(app: AppHandle, text: String) -> CommandResult<()> {
     let dir = settings_dir(&app)?;
-    blocking(move || storage::save_settings(&dir, &text)).await
+    blocking(queue_of(&dir), move || storage::save_settings(&dir, &text)).await
 }
 
 /// `Documents\HErPlan` (`Projects` beside the portable build); created only when a project is created there.
@@ -91,25 +121,31 @@ pub fn join_path(parts: Vec<String>) -> String {
 #[tauri::command]
 pub async fn path_status(path: String) -> CommandResult<PathStatus> {
     let path = absolute(&path)?;
-    blocking(move || storage::path_status(&path)).await
+    unqueued(move || storage::path_status(&path)).await
 }
 
 #[tauri::command]
 pub async fn project_create(dir: String, files: Vec<FileText>) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::create_project(&dir, &files)).await
+    blocking(queue_of(&dir), move || {
+        storage::create_project(&dir, &files)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn project_read(dir: String) -> CommandResult<ProjectSnapshot> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::read_project(&dir)).await
+    blocking(queue_of(&dir), move || storage::read_project(&dir)).await
 }
 
 #[tauri::command]
 pub async fn project_read_file(dir: String, path: String) -> CommandResult<Option<String>> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::read_project_file(&dir, &path)).await
+    blocking(queue_of(&dir), move || {
+        storage::read_project_file(&dir, &path)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -119,7 +155,10 @@ pub async fn project_write(
     deletes: Vec<String>,
 ) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::write_project(&dir, &writes, &deletes)).await
+    blocking(queue_of(&dir), move || {
+        storage::write_project(&dir, &writes, &deletes)
+    })
+    .await
 }
 
 /// Projects this process holds the lock of, with the moment it was taken (1.0, `.herplan/lock`).
@@ -151,7 +190,7 @@ pub async fn project_lock(
         watching,
         ipc: crate::agent::lock_ipc(),
     };
-    blocking(move || storage::write_lock(&dir, &info)).await
+    blocking(queue_of(&dir), move || storage::write_lock(&dir, &info)).await
 }
 
 /// Removes the lock when the project is closed.
@@ -165,7 +204,10 @@ pub async fn project_unlock(dir: String) -> CommandResult<()> {
     {
         locks.remove(&dir);
     }
-    blocking(move || storage::remove_lock(&dir, std::process::id())).await
+    blocking(queue_of(&dir), move || {
+        storage::remove_lock(&dir, std::process::id())
+    })
+    .await
 }
 
 /// On exit: the locks still held go (a project left open when the window closed).
@@ -189,32 +231,41 @@ pub async fn project_import_file(
 ) -> CommandResult<String> {
     let dir = absolute(&dir)?;
     let source = absolute(&source)?;
-    blocking(move || storage::import_file(&dir, &source, &dest_dir)).await
+    blocking(queue_of(&dir), move || {
+        storage::import_file(&dir, &source, &dest_dir)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn asset_list(dir: String) -> CommandResult<Vec<AssetEntry>> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::list_assets(&dir)).await
+    blocking(queue_of(&dir), move || storage::list_assets(&dir)).await
 }
 
 #[tauri::command]
 pub async fn asset_mkdir(dir: String, path: String) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::asset_mkdir(&dir, &path)).await
+    blocking(queue_of(&dir), move || storage::asset_mkdir(&dir, &path)).await
 }
 
 #[tauri::command]
 pub async fn asset_move(dir: String, from: String, to: String) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::asset_move(&dir, &from, &to)).await
+    blocking(queue_of(&dir), move || {
+        storage::asset_move(&dir, &from, &to)
+    })
+    .await
 }
 
 /// Moves an asset to the Recycle Bin; with `force`, deletes it for good when the bin refuses.
 #[tauri::command]
 pub async fn asset_delete(dir: String, path: String, force: bool) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::asset_delete(&dir, &path, force)).await
+    blocking(queue_of(&dir), move || {
+        storage::asset_delete(&dir, &path, force)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -228,7 +279,10 @@ pub async fn asset_import(
         .iter()
         .map(|s| absolute(s))
         .collect::<CommandResult<Vec<_>>>()?;
-    blocking(move || storage::import_assets(&dir, &sources, &dest_dir)).await
+    blocking(queue_of(&dir), move || {
+        storage::import_assets(&dir, &sources, &dest_dir)
+    })
+    .await
 }
 
 /// Opens an asset file with its default program. Only files inside `assets/` of a project, and
@@ -237,7 +291,10 @@ pub async fn asset_import(
 #[tauri::command]
 pub async fn asset_open(app: AppHandle, dir: String, path: String) -> CommandResult<()> {
     let dir = absolute(&dir)?;
-    let target = blocking(move || storage::asset_open_path(&dir, &path)).await?;
+    let target = blocking(queue_of(&dir), move || {
+        storage::asset_open_path(&dir, &path)
+    })
+    .await?;
     app.opener()
         .open_path(target.to_string_lossy(), None::<&str>)
         .map_err(|e| StorageError::new(ErrorCode::Io, e.to_string(), Some(&target)))
@@ -252,7 +309,10 @@ pub async fn asset_write(request: Request<'_>) -> CommandResult<String> {
     let dir = absolute(&header(&request, "x-herplan-dir")?)?;
     let dest_dir = header(&request, "x-herplan-dest-dir")?;
     let name = header(&request, "x-herplan-name")?;
-    blocking(move || storage::write_asset(&dir, &dest_dir, &name, &data)).await
+    blocking(queue_of(&dir), move || {
+        storage::write_asset(&dir, &dest_dir, &name, &data)
+    })
+    .await
 }
 
 /// The bytes of a file of the asset library (0.9: a picture opened in the drawing window), as a raw
@@ -260,7 +320,7 @@ pub async fn asset_write(request: Request<'_>) -> CommandResult<String> {
 #[tauri::command]
 pub async fn asset_read(dir: String, path: String) -> CommandResult<Response> {
     let dir = absolute(&dir)?;
-    let data = blocking(move || storage::read_asset(&dir, &path)).await?;
+    let data = blocking(queue_of(&dir), move || storage::read_asset(&dir, &path)).await?;
     Ok(Response::new(data))
 }
 
@@ -272,7 +332,10 @@ pub async fn asset_replace(request: Request<'_>) -> CommandResult<()> {
         .ok_or_else(|| StorageError::new(ErrorCode::Io, "the file content is not bytes", None))?;
     let dir = absolute(&header(&request, "x-herplan-dir")?)?;
     let path = header(&request, "x-herplan-path")?;
-    blocking(move || storage::replace_asset(&dir, &path, &data)).await
+    blocking(queue_of(&dir), move || {
+        storage::replace_asset(&dir, &path, &data)
+    })
+    .await
 }
 
 /// The bytes of a request body. The postMessage fallback of the IPC (used when the webview blocks
@@ -340,8 +403,10 @@ pub async fn backup_create(
     reason: Option<String>,
 ) -> CommandResult<BackupInfo> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::create_snapshot(&dir, kind, label.as_deref(), reason.as_deref()))
-        .await
+    blocking(queue_of(&dir), move || {
+        storage::create_snapshot(&dir, kind, label.as_deref(), reason.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -350,19 +415,38 @@ pub async fn backup_snapshot_if_changed(
     reason: String,
 ) -> CommandResult<Option<BackupInfo>> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::snapshot_if_changed(&dir, &reason)).await
+    blocking(queue_of(&dir), move || {
+        storage::snapshot_if_changed(&dir, &reason)
+    })
+    .await
 }
 
+/// Zips of versions before 1.0 not yet moved into the store, newest first.
 #[tauri::command]
-pub async fn backup_migrate(dir: String) -> CommandResult<u32> {
+pub async fn backup_legacy_list(dir: String) -> CommandResult<Vec<BackupInfo>> {
     let dir = absolute(&dir)?;
-    blocking(move || storage::migrate_zips(&dir)).await
+    blocking(queue_of(&dir), move || storage::list_backups(&dir)).await
+}
+
+/// Moves one zip of a version before 1.0 into the store. One at a time: saves of the project get their turn
+/// in between.
+#[tauri::command]
+pub async fn backup_migrate(
+    dir: String,
+    kind: BackupKind,
+    name: String,
+) -> CommandResult<BackupInfo> {
+    let dir = absolute(&dir)?;
+    blocking(queue_of(&dir), move || {
+        storage::migrate_zip(&dir, kind, &name)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn backup_list(dir: String) -> CommandResult<Vec<BackupInfo>> {
     let dir = absolute(&dir)?;
-    blocking(move || {
+    blocking(queue_of(&dir), move || {
         let mut all = storage::list_snapshots(&dir)?;
         all.extend(storage::list_backups(&dir)?);
         all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -374,9 +458,9 @@ pub async fn backup_list(dir: String) -> CommandResult<Vec<BackupInfo>> {
 #[tauri::command]
 pub async fn backup_prune(dir: String, keep: Option<u32>) -> CommandResult<u32> {
     let dir = absolute(&dir)?;
-    blocking(
-        move || Ok(storage::prune_snapshots(&dir, keep)? + storage::prune_backups(&dir, keep)?),
-    )
+    blocking(queue_of(&dir), move || {
+        Ok(storage::prune_snapshots(&dir, keep)? + storage::prune_backups(&dir, keep)?)
+    })
     .await
 }
 
@@ -388,7 +472,7 @@ pub async fn backup_restore(
     safety_label: String,
 ) -> CommandResult<BackupInfo> {
     let dir = absolute(&dir)?;
-    blocking(move || {
+    blocking(queue_of(&dir), move || {
         if storage::is_snapshot(&dir, &name) {
             storage::restore_snapshot(&dir, &name, &safety_label)
         } else {
@@ -403,7 +487,7 @@ pub async fn backup_restore(
 #[tauri::command]
 pub async fn backup_store_texts(dir: String, texts: Vec<String>) -> CommandResult<Vec<String>> {
     let dir = absolute(&dir)?;
-    blocking(move || {
+    blocking(queue_of(&dir), move || {
         let bytes: Vec<Vec<u8>> = texts.into_iter().map(String::into_bytes).collect();
         storage::store_objects(&dir, &bytes)
     })
@@ -414,7 +498,7 @@ pub async fn backup_store_texts(dir: String, texts: Vec<String>) -> CommandResul
 #[tauri::command]
 pub async fn backup_object(dir: String, hash: String) -> CommandResult<String> {
     let dir = absolute(&dir)?;
-    blocking(move || {
+    blocking(queue_of(&dir), move || {
         storage::stored_object(&dir, &hash).map(|b| String::from_utf8_lossy(&b).into_owned())
     })
     .await
@@ -476,7 +560,7 @@ pub fn watch_stop(dir: String) -> CommandResult<()> {
 #[tauri::command]
 pub async fn backup_file(dir: String, name: String, path: String) -> CommandResult<Option<String>> {
     let dir = absolute(&dir)?;
-    blocking(move || {
+    blocking(queue_of(&dir), move || {
         Ok(storage::snapshot_file(&dir, &name, &path)?
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     })
@@ -487,20 +571,26 @@ pub async fn backup_file(dir: String, name: String, path: String) -> CommandResu
 pub async fn project_export_zip(dir: String, target: String) -> CommandResult<()> {
     let dir = absolute(&dir)?;
     let target = absolute(&target)?;
-    blocking(move || storage::export_zip(&dir, &target)).await
+    blocking(queue_of(&dir), move || storage::export_zip(&dir, &target)).await
 }
 
 #[tauri::command]
 pub async fn export_text(target: String, text: String) -> CommandResult<()> {
     let target = absolute(&target)?;
-    blocking(move || storage::export_text(&target, &text)).await
+    blocking(queue_of(&target), move || {
+        storage::export_text(&target, &text)
+    })
+    .await
 }
 
 /// Markdown export (Obsidian): the files go into a new or empty folder picked by the person.
 #[tauri::command]
 pub async fn export_files(target_dir: String, files: Vec<storage::FileText>) -> CommandResult<()> {
     let target_dir = absolute(&target_dir)?;
-    blocking(move || storage::export_files(&target_dir, &files)).await
+    blocking(queue_of(&target_dir), move || {
+        storage::export_files(&target_dir, &files)
+    })
+    .await
 }
 
 /// PDF export: the bytes are the raw request body, the target path a percent-encoded header.
@@ -509,21 +599,30 @@ pub async fn export_bytes(request: Request<'_>) -> CommandResult<()> {
     let data = body_bytes(request.body())
         .ok_or_else(|| StorageError::new(ErrorCode::Io, "the file content is not bytes", None))?;
     let target = absolute(&header(&request, "x-herplan-target")?)?;
-    blocking(move || storage::export_bytes(&target, &data)).await
+    blocking(queue_of(&target), move || {
+        storage::export_bytes(&target, &data)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn project_import_zip(source: String, target_dir: String) -> CommandResult<()> {
     let source = absolute(&source)?;
     let target_dir = absolute(&target_dir)?;
-    blocking(move || storage::import_zip(&source, &target_dir)).await
+    blocking(queue_of(&target_dir), move || {
+        storage::import_zip(&source, &target_dir)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn project_import_folder(source: String, target_dir: String) -> CommandResult<()> {
     let source = absolute(&source)?;
     let target_dir = absolute(&target_dir)?;
-    blocking(move || storage::import_folder(&source, &target_dir)).await
+    blocking(queue_of(&target_dir), move || {
+        storage::import_folder(&source, &target_dir)
+    })
+    .await
 }
 
 /// Versions and environment for bug reports (FR-APP-07).
@@ -557,12 +656,27 @@ pub async fn report_save(app: AppHandle, text: String) -> CommandResult<String> 
         None => app.path().app_local_data_dir().map_err(shell_error)?,
     }
     .join("reports");
-    blocking(move || storage::save_report(&dir, &text).map(|p| p.display().to_string())).await
+    blocking(queue_of(&dir), move || {
+        storage::save_report(&dir, &text).map(|p| p.display().to_string())
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_work_on_one_project_does_not_hold_up_another() {
+        let (first, second) = (Path::new("/projects/a"), Path::new("/projects/b"));
+        let busy = queue_of(first);
+        let _turn = busy.lock().unwrap();
+        assert!(queue_of(second).try_lock().is_ok());
+        assert!(
+            queue_of(Path::new("/projects/a/")).try_lock().is_err(),
+            "one project, one queue"
+        );
+    }
 
     #[test]
     fn decodes_headers_written_with_encode_uri_component() {

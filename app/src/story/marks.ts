@@ -10,6 +10,7 @@ import {
   allGraphs,
   asStory,
   isPlotMark,
+  isTextMark,
   plotMarks,
   textMarks,
   toward,
@@ -191,7 +192,7 @@ export function tidyNode(n: StoryNode): boolean {
   const before = JSON.stringify(n.marks) + JSON.stringify(n.lines ?? []) + JSON.stringify(n.options ?? []);
   const kept: NodeMark[] = [];
   for (const m of n.marks) {
-    if (!isPlotMark(m)) {
+    if (isTextMark(m)) {
       const props = cleanProps(m.props);
       if (!Object.keys(props).length) continue;
       if (!sameJson(props, m.props)) m.props = props;

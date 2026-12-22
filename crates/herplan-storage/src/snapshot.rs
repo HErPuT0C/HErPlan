@@ -25,11 +25,13 @@ const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 const RESTORE_LEFTOVERS: &[&str] = &["restore-", "replaced-"];
 
 /// Reads a whole project: `project.json`, `data/**/*.json`, `documents/**/*.md` as text, and a
-/// listing of `assets/`. Cleans up what interrupted writes and restores left behind first.
+/// listing of `assets/`. Cleans up what interrupted writes and restores left behind first; what cannot be
+/// removed (an antivirus or another program holds it) waits for the next time and does not keep the project
+/// from opening.
 pub fn read_project(dir: &Path) -> Result<ProjectSnapshot> {
     require_project(dir)?;
-    remove_restore_leftovers(dir)?;
-    let removed_temp_files = remove_temp_files(dir)?;
+    remove_restore_leftovers(dir);
+    let removed_temp_files = remove_temp_files(dir);
     read_texts(dir, removed_temp_files)
 }
 
@@ -86,33 +88,27 @@ pub fn read_project_file(dir: &Path, rel: &str) -> Result<Option<String>> {
     }
 }
 
-fn remove_restore_leftovers(dir: &Path) -> Result<()> {
-    let cache = dir.join(".herplan");
-    if !cache.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(&cache).at(&cache)? {
-        let entry = entry.at(&cache)?;
+fn remove_restore_leftovers(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir.join(".herplan")) else {
+        return;
+    };
+    for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if RESTORE_LEFTOVERS.iter().any(|p| name.starts_with(p)) && entry.path().is_dir() {
-            fs::remove_dir_all(entry.path()).at(&entry.path())?;
+            let _ = fs::remove_dir_all(entry.path());
         }
     }
-    Ok(())
 }
 
 /// Removes temporary files next to `project.json` and inside `data/`, `documents/`, `.herplan/`.
 /// `assets/` is left alone: it holds the user's own files as they are.
-fn remove_temp_files(dir: &Path) -> Result<u32> {
-    let mut removed = remove_stale_temp_files(dir).at(dir)?;
+fn remove_temp_files(dir: &Path) -> u32 {
+    let mut removed = remove_stale_temp_files(dir).unwrap_or(0);
     for sub in ["data", "documents", ".herplan"] {
-        let path = dir.join(sub);
         // A missing folder (or a stray file with that name) has nothing to clean.
-        if path.is_dir() {
-            removed += remove_stale_temp_files_recursive(&path).at(&path)?;
-        }
+        removed += remove_stale_temp_files_recursive(&dir.join(sub)).unwrap_or(0);
     }
-    Ok(u32::try_from(removed).unwrap_or(u32::MAX))
+    u32::try_from(removed).unwrap_or(u32::MAX)
 }
 
 /// Files under a top-level folder, optionally only those with `extension`. A missing folder is

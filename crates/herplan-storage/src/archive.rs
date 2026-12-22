@@ -5,8 +5,9 @@
 //! every machine. Archives from elsewhere are untrusted: every entry name is checked like an
 //! interface path before anything is extracted.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -175,6 +176,17 @@ struct Entry {
     is_dir: bool,
 }
 
+impl Entry {
+    /// The path below `depth` leading folders; `None` for what is never taken from an archive: `backups/`,
+    /// `.herplan/`, temporary files and the leading folders themselves.
+    fn content_path(&self, depth: usize) -> Option<&[String]> {
+        let parts = self.segments.get(depth..).filter(|p| !p.is_empty())?;
+        let excluded = EXCLUDED_ROOTS.contains(&parts[0].as_str())
+            || (!self.is_dir && parts.last().is_some_and(|n| is_temp_name(n)));
+        (!excluded).then_some(parts)
+    }
+}
+
 /// An opened archive whose entry names are all safe relative paths.
 pub(crate) struct Archive {
     zip: ZipArchive<BufReader<File>>,
@@ -235,14 +247,9 @@ impl Archive {
     /// `.herplan/` and temporary files.
     pub fn extract(&mut self, depth: usize, into: &Path) -> Result<()> {
         for entry in &self.entries {
-            let Some(parts) = entry.segments.get(depth..).filter(|p| !p.is_empty()) else {
+            let Some(parts) = entry.content_path(depth) else {
                 continue;
             };
-            let excluded = EXCLUDED_ROOTS.contains(&parts[0].as_str())
-                || (!entry.is_dir && parts.last().is_some_and(|n| is_temp_name(n)));
-            if excluded {
-                continue;
-            }
             let out: PathBuf = into.join(parts.iter().collect::<PathBuf>());
             if entry.is_dir {
                 fs::create_dir_all(&out).at(&out)?;
@@ -262,6 +269,39 @@ impl Archive {
             file.sync_all().at(&out)?;
         }
         Ok(())
+    }
+
+    /// Gives `take` the path and content of every file [`Archive::extract`] would write, without writing
+    /// anything; returns the folders with nothing inside, sorted.
+    pub fn read_files(
+        &mut self,
+        depth: usize,
+        mut take: impl FnMut(String, &[u8]) -> Result<()>,
+    ) -> Result<Vec<String>> {
+        let mut dirs = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        let mut bytes = Vec::new();
+        for entry in &self.entries {
+            let Some(parts) = entry.content_path(depth) else {
+                continue;
+            };
+            for end in 1..parts.len() {
+                parents.insert(parts[..end].join("/"));
+            }
+            let rel = parts.join("/");
+            if entry.is_dir {
+                dirs.insert(rel);
+                continue;
+            }
+            bytes.clear();
+            self.zip
+                .by_index(entry.index)
+                .map_err(|e| read_error(e, &self.source))?
+                .read_to_end(&mut bytes)
+                .map_err(|e| copy_error(&e, &self.source, &self.source))?;
+            take(rel, &bytes)?;
+        }
+        Ok(dirs.difference(&parents).cloned().collect())
     }
 }
 

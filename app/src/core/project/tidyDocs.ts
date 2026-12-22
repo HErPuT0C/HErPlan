@@ -11,11 +11,23 @@ export const MIGRATIONS_FILE = '.herplan/migrations.json';
 
 const ESCAPED = /\\[!-/:-@[-`{-~]|&(?:amp|lt|gt|quot);|&#\d{2,3};/;
 
-/** Documents whose text changes, with their new text. */
-export function tidyDocumentTexts(files: readonly FileText[]): FileText[] {
+/** Larger documents keep their escapes: reading one again and again to compare would take minutes (1.0.1). */
+const MAX_LENGTH = 300_000;
+
+/**
+ * Documents whose text changes, with their new text; null when `cancelled` said to stop. The window gets its
+ * turn between documents (1.0.1): it must answer while a large project is tidied.
+ */
+export async function tidyDocumentTexts(
+  files: readonly FileText[],
+  cancelled: () => boolean = () => false,
+): Promise<FileText[] | null> {
   const out: FileText[] = [];
   for (const f of files) {
     if (!f.path.startsWith('documents/') || !f.path.endsWith('.md') || !ESCAPED.test(f.text)) continue;
+    if (f.text.length > MAX_LENGTH) continue;
+    await new Promise((resolve) => setTimeout(resolve));
+    if (cancelled()) return null;
     const at = bodyStart(f.text);
     const body = f.text.slice(at);
     const crlf = body.includes('\r\n');

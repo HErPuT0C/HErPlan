@@ -275,6 +275,19 @@ export const en: Record<MessageKey, string> = {
   'open.noMigration': 'The project uses format version {version}, which this version of HErPlan cannot update.',
   'migration.backupLabel': 'Before updating the format to version {version}',
 
+  'open.unexpected':
+    'The project did not open: its files hold something HErPlan did not expect ({reason}). The files themselves are in place.',
+  'open.opening': 'Opening “{name}”.',
+  'open.step.read': 'Reading the files…',
+  'open.step.copy': 'Saving a copy of the project; the first time this may take a few minutes…',
+  'open.step.tidy': 'Updating the documents, this is done once…',
+  'open.otherWay': 'You can open another project without waiting.',
+
+  'crash.projectTitle': 'The project could not be shown',
+  'crash.projectText': 'The project files are in place. Try again or close the project.',
+  'crash.tabTitle': 'This tab could not be shown',
+  'crash.tabText': 'The project files are in place, and the other tabs work.',
+
   'recovery.title': 'Some project files are damaged',
   'recovery.titleBlocking': 'The project cannot be opened',
   'recovery.intro':

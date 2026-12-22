@@ -33,6 +33,7 @@ import {
   type WorkspaceState,
 } from '../../state/workspace';
 import { Button, Dialog, toast } from '../components';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { errorText } from '../errors';
 import { useHotkeys } from '../hotkeys';
 import { exportProject } from '../project/exportProject';
@@ -205,51 +206,53 @@ export function Workspace({ project }: { project: OpenProject }) {
         onCloseOthers={(id) => setTabs((s) => closeOtherTabs(s, id))}
       />
       <main className="workspace-content" role="tabpanel" aria-label={t('tabs.content')}>
-        {activeTab?.kind === 'story' ? (
-          <StoryEditor
-            key={activeTab.id}
-            project={project}
-            tab={activeTab.id}
-            graph={activeTab.graph}
-            onGraph={(graph) => setTabs((s) => setTabGraph(s, activeTab.id, graph))}
-          />
-        ) : activeTab?.kind === 'database' ? (
-          <WorldEditor
-            key={activeTab.id}
-            project={project}
-            entity={activeTab.entity ?? null}
-            onEntity={(entity) => setTabs((s) => setTabPlace(s, activeTab.id, 'entity', entity))}
-          />
-        ) : activeTab?.kind === 'map' ? (
-          <MapEditor key={activeTab.id} project={project} />
-        ) : activeTab?.kind === 'documents' ? (
-          <DocumentsEditor
-            key={activeTab.id}
-            project={project}
-            doc={activeTab.doc ?? null}
-            onDoc={(doc) => setTabs((s) => setTabDoc(s, activeTab.id, doc))}
-          />
-        ) : activeTab?.kind === 'assets' ? (
-          <AssetsEditor
-            key={activeTab.id}
-            project={project}
-            folder={activeTab.folder ?? null}
-            onFolder={(folder) => setTabs((s) => setTabPlace(s, activeTab.id, 'folder', folder))}
-          />
-        ) : activeTab?.kind === 'tasks' ? (
-          <TasksEditor
-            key={activeTab.id}
-            project={project}
-            board={activeTab.board ?? null}
-            onBoard={(board) => setTabs((s) => setTabBoard(s, activeTab.id, board))}
-          />
-        ) : activeTab?.kind === 'collab' ? (
-          <CollabEditor key={activeTab.id} project={project} />
-        ) : activeTab ? (
-          <ModulePlaceholder key={activeTab.id} kind={activeTab.kind} />
-        ) : (
-          <Dashboard project={project} view={dashboardView} onOpen={(kind) => setTabs((s) => openTab(s, kind))} />
-        )}
+        <ErrorBoundary key={activeTab?.id ?? HOME} title={t('crash.tabTitle')} text={t('crash.tabText')}>
+          {activeTab?.kind === 'story' ? (
+            <StoryEditor
+              key={activeTab.id}
+              project={project}
+              tab={activeTab.id}
+              graph={activeTab.graph}
+              onGraph={(graph) => setTabs((s) => setTabGraph(s, activeTab.id, graph))}
+            />
+          ) : activeTab?.kind === 'database' ? (
+            <WorldEditor
+              key={activeTab.id}
+              project={project}
+              entity={activeTab.entity ?? null}
+              onEntity={(entity) => setTabs((s) => setTabPlace(s, activeTab.id, 'entity', entity))}
+            />
+          ) : activeTab?.kind === 'map' ? (
+            <MapEditor key={activeTab.id} project={project} />
+          ) : activeTab?.kind === 'documents' ? (
+            <DocumentsEditor
+              key={activeTab.id}
+              project={project}
+              doc={activeTab.doc ?? null}
+              onDoc={(doc) => setTabs((s) => setTabDoc(s, activeTab.id, doc))}
+            />
+          ) : activeTab?.kind === 'assets' ? (
+            <AssetsEditor
+              key={activeTab.id}
+              project={project}
+              folder={activeTab.folder ?? null}
+              onFolder={(folder) => setTabs((s) => setTabPlace(s, activeTab.id, 'folder', folder))}
+            />
+          ) : activeTab?.kind === 'tasks' ? (
+            <TasksEditor
+              key={activeTab.id}
+              project={project}
+              board={activeTab.board ?? null}
+              onBoard={(board) => setTabs((s) => setTabBoard(s, activeTab.id, board))}
+            />
+          ) : activeTab?.kind === 'collab' ? (
+            <CollabEditor key={activeTab.id} project={project} />
+          ) : activeTab ? (
+            <ModulePlaceholder key={activeTab.id} kind={activeTab.kind} />
+          ) : (
+            <Dashboard project={project} view={dashboardView} onOpen={(kind) => setTabs((s) => openTab(s, kind))} />
+          )}
+        </ErrorBoundary>
       </main>
       <VariablesPanel project={project} />
       <HistoryDialog project={project} open={dialog === 'history'} onClose={() => setDialog(null)} />
