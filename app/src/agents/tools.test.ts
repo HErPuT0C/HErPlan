@@ -300,6 +300,44 @@ describe('questions, decisions, what to check and fields of tasks (spec "ИИ-а
     expect(((await ok(p, 'checks', {})) as unknown as unknown[]).length).toBe(1);
     expect(((await ok(p, 'checks', { status: 'broken' })) as unknown as unknown[]).length).toBe(0);
   });
+
+  it("points to check take the agent's own answers: for one point, or for all without their own (1.0.2)", async () => {
+    const { p } = open(project());
+    const made = (await ok(p, 'create_checks', {
+      title: 'Бой',
+      items: [
+        'Удар',
+        { text: 'Скорость', options: ['Медленно', { id: 'ok', text: 'В самый раз', means: 'works' }] },
+        { text: 'Блок', options: [] },
+      ],
+      options: [{ text: 'Лучше' }, { text: 'Хуже', means: 'broken' }],
+      author: 'claude',
+    })) as unknown as { items: { options?: { id: string }[]; status: string }[] };
+    expect(made.items.map((x) => x.options?.map((o) => o.id))).toEqual([['a', 'b'], ['a', 'ok'], undefined]);
+    const lists = (await ok(p, 'checks', {})) as unknown as { counts: Record<string, number> }[];
+    expect(lists[0].counts).toEqual({ pending: 3, works: 0, broken: 0, answered: 0, skipped: 0 });
+    for (const bad of [
+      { items: [] },
+      { items: [5] },
+      { items: [{ options: ['Да'] }] },
+      { items: ['Удар'], options: [{ text: 'Да', means: 'yes' }] },
+      {
+        items: [
+          {
+            text: 'Удар',
+            options: [
+              { id: 'a', text: 'Да' },
+              { id: 'a', text: 'Нет' },
+            ],
+          },
+        ],
+      },
+      { items: [{ text: 'Удар', options: [{ text: ' ' }] }] },
+    ]) {
+      const reply = await callTool(p, 'create_checks', { title: 'Бой', author: 'claude', ...bad });
+      expect(reply, JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'bad_args' } });
+    }
+  });
 });
 
 describe('check (spec "ИИ-агенты" 6.2)', () => {

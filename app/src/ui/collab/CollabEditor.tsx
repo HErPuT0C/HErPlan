@@ -1,6 +1,7 @@
 // Working together with agents (1.0, spec "ИИ-агенты" 7.1–7.3): questions agents ask the owner (answered with a
 // click on an option), the owner's decisions (with a search and a filter by document), and the lists of what to
-// check in the game (works / broken / skip, with a note). Every change is a step that can be undone.
+// check in the game (works / broken or the agent's own answers, a cross to skip, a note). Every change is a step
+// that can be undone.
 
 import {
   Check,
@@ -35,7 +36,7 @@ import {
   setCheckPoint,
   supersededBy,
   type CheckList,
-  type CheckStatus,
+  type CheckPoint,
   type CollabLink,
   type Decision,
   type Question,
@@ -567,11 +568,11 @@ function DecisionCard({
 
 // ---------- what to check ----------
 
-const STATUS_KEYS: Record<Exclude<CheckStatus, 'pending'>, MessageKey> = {
-  works: 'collab.works',
-  broken: 'collab.broken',
-  skipped: 'collab.skip',
-};
+/** The answers to a point when the agent gave none of its own. */
+const BASE_ANSWERS: { status: 'works' | 'broken'; text: MessageKey }[] = [
+  { status: 'works', text: 'collab.works' },
+  { status: 'broken', text: 'collab.broken' },
+];
 
 function Checks({ project, data, focus }: { project: OpenProject; data: ProjectData; focus: string | null }) {
   const [all, setAll] = useState(false);
@@ -652,45 +653,86 @@ function CheckCard({
         )}
         <ol className="collab-points">
           {list.items.map((item) => (
-            <li key={item.id} className={`collab-point is-${item.status}`}>
-              <span className="collab-point-text">{item.text}</span>
-              <div className="collab-point-buttons" role="group" aria-label={item.text}>
-                {(Object.keys(STATUS_KEYS) as (keyof typeof STATUS_KEYS)[]).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    className={`chip collab-status-${s}`}
-                    aria-pressed={item.status === s}
-                    disabled={readOnly}
-                    onClick={() =>
-                      store.dispatch(t('collab.step.check'), (d) =>
-                        setCheckPoint(d, list.id, item.id, { status: item.status === s ? 'pending' : s }),
-                      )
-                    }
-                  >
-                    {t(STATUS_KEYS[s])}
-                  </button>
-                ))}
-                {item.at && <span className="muted small">{date(item.at)}</span>}
-              </div>
-              <input
-                className="input collab-point-note"
-                value={item.note}
-                placeholder={t('collab.note')}
-                aria-label={t('collab.noteFor', { text: item.text })}
-                disabled={readOnly}
-                onChange={(e) =>
-                  store.dispatch(
-                    t('collab.step.note'),
-                    (d) => setCheckPoint(d, list.id, item.id, { note: e.target.value }),
-                    { mergeKey: `check-note:${list.id}:${item.id}` },
-                  )
-                }
-              />
-            </li>
+            <Point key={item.id} project={project} list={list.id} item={item} />
           ))}
         </ol>
       </article>
+    </li>
+  );
+}
+
+/** A point to check: the answers to pick from, a note, and a cross in the corner to skip it. */
+function Point({ project, list, item }: { project: OpenProject; list: string; item: CheckPoint }) {
+  const { store, readOnly } = project;
+  const mark = (patch: Parameters<typeof setCheckPoint>[3]) =>
+    store.dispatch(t('collab.step.check'), (d) => setCheckPoint(d, list, item.id, patch));
+  const own = item.options ?? [];
+  const skipped = item.status === 'skipped';
+  const answers = own.length
+    ? own.map((o) => {
+        const picked = item.status !== 'pending' && item.answer === o.id;
+        return {
+          key: o.id,
+          text: o.text,
+          look: o.means ?? 'answered',
+          picked,
+          pick: () => mark({ answer: picked ? null : o.id }),
+        };
+      })
+    : BASE_ANSWERS.map(({ status, text }) => {
+        const picked = item.status === status;
+        return {
+          key: status,
+          text: t(text),
+          look: status,
+          picked,
+          pick: () => mark({ status: picked ? 'pending' : status }),
+        };
+      });
+  return (
+    <li className={['collab-point', `is-${item.status}`, own.length && 'has-options'].filter(Boolean).join(' ')}>
+      <span className="collab-point-text">{item.text}</span>
+      {!readOnly && (
+        <span className="collab-point-skip">
+          <IconButton
+            size="sm"
+            label={skipped ? t('collab.unskip') : t('collab.skip')}
+            icon={skipped ? <RotateCcw size={14} /> : <X size={14} />}
+            onClick={() => mark({ status: skipped ? 'pending' : 'skipped' })}
+          />
+        </span>
+      )}
+      {!skipped && (
+        <div className="collab-point-buttons" role="group" aria-label={item.text}>
+          {answers.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              className={`chip collab-status-${a.look}`}
+              aria-pressed={a.picked}
+              disabled={readOnly}
+              onClick={a.pick}
+            >
+              {a.text}
+            </button>
+          ))}
+          {item.at && <span className="muted small">{date(item.at)}</span>}
+        </div>
+      )}
+      {(!skipped || item.note) && (
+        <input
+          className="input collab-point-note"
+          value={item.note}
+          placeholder={t('collab.note')}
+          aria-label={t('collab.noteFor', { text: item.text })}
+          disabled={readOnly}
+          onChange={(e) =>
+            store.dispatch(t('collab.step.note'), (d) => setCheckPoint(d, list, item.id, { note: e.target.value }), {
+              mergeKey: `check-note:${list}:${item.id}`,
+            })
+          }
+        />
+      )}
     </li>
   );
 }

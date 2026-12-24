@@ -76,8 +76,18 @@ export interface Decision {
   [extra: string]: unknown;
 }
 
-export type CheckStatus = 'pending' | 'works' | 'broken' | 'skipped';
-export const CHECK_STATUSES: readonly CheckStatus[] = ['pending', 'works', 'broken', 'skipped'];
+/** `answered` (1.0.2): an answer of the agent's own that says neither "works" nor "broken". */
+export type CheckStatus = 'pending' | 'works' | 'broken' | 'answered' | 'skipped';
+export const CHECK_STATUSES: readonly CheckStatus[] = ['pending', 'works', 'broken', 'answered', 'skipped'];
+
+/** An answer the agent offers to a point instead of "works" and "broken" (1.0.2). */
+export interface CheckOption {
+  id: string;
+  text: string;
+  /** The answer says that the point works or that it is broken; absent: neither. */
+  means?: 'works' | 'broken';
+  [extra: string]: unknown;
+}
 
 export interface CheckPoint {
   id: string;
@@ -85,6 +95,10 @@ export interface CheckPoint {
   status: CheckStatus;
   note: string;
   at: string | null;
+  /** The agent's own answers (1.0.2); absent or empty: "works" and "broken". */
+  options?: CheckOption[];
+  /** The id of the option picked. */
+  answer?: string | null;
   [extra: string]: unknown;
 }
 
@@ -120,6 +134,9 @@ export function asLinks(raw: unknown): CollabLink[] {
       };
     });
 }
+
+/** The id of an option that was given none: a, b, c… */
+export const optionId = (i: number) => (i < 26 ? String.fromCharCode(97 + i) : String(i + 1));
 
 export function asQuestion(raw: JsonObject | undefined): Question | null {
   if (!isObject(raw) || typeof raw.id !== 'string') return null;
@@ -171,18 +188,44 @@ export function asDecision(raw: JsonObject | undefined): Decision | null {
   };
 }
 
+/** Answers to a point as an agent may write them in the file: objects, or texts alone. */
+function asCheckOptions(raw: unknown): CheckOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((o): unknown => (typeof o === 'string' ? { text: o } : o))
+    .filter(isObject)
+    .filter((o) => str(o.text).trim())
+    .map((o, i) => {
+      const { means, ...rest } = o;
+      return {
+        ...rest,
+        id: typeof o.id === 'string' && o.id ? o.id : optionId(i),
+        text: str(o.text),
+        ...(means === 'works' || means === 'broken' ? { means } : {}),
+      };
+    });
+}
+
+function asCheckPoint(x: JsonObject, i: number): CheckPoint {
+  const options = asCheckOptions(x.options);
+  const answer = strOrNull(x.answer);
+  const known = CHECK_STATUSES.includes(x.status as CheckStatus) ? (x.status as CheckStatus) : 'pending';
+  return {
+    ...x,
+    id: typeof x.id === 'string' && x.id ? x.id : String(i + 1),
+    text: str(x.text),
+    // Answered with an option that is there no more: to be answered again.
+    status: known === 'answered' && !options.some((o) => o.id === answer) ? 'pending' : known,
+    note: str(x.note),
+    at: strOrNull(x.at),
+    ...('options' in x ? { options } : {}),
+    ...('answer' in x ? { answer } : {}),
+  };
+}
+
 export function asCheckList(raw: JsonObject | undefined): CheckList | null {
   if (!isObject(raw) || typeof raw.id !== 'string') return null;
-  const items = Array.isArray(raw.items)
-    ? raw.items.filter(isObject).map((x, i) => ({
-        ...x,
-        id: typeof x.id === 'string' && x.id ? x.id : String(i + 1),
-        text: str(x.text),
-        status: CHECK_STATUSES.includes(x.status as CheckStatus) ? (x.status as CheckStatus) : 'pending',
-        note: str(x.note),
-        at: strOrNull(x.at),
-      }))
-    : [];
+  const items = Array.isArray(raw.items) ? raw.items.filter(isObject).map(asCheckPoint) : [];
   return {
     ...raw,
     id: raw.id,
@@ -271,7 +314,7 @@ export interface NewQuestion {
 
 export function addQuestion(d: ProjectData, q: NewQuestion, at = new Date().toISOString()): string {
   const id = newId();
-  const options = (q.options ?? []).map((o, i) => ({ id: o.id?.trim() || String.fromCharCode(97 + i), text: o.text }));
+  const options = (q.options ?? []).map((o, i) => ({ id: o.id?.trim() || optionId(i), text: o.text }));
   const question: Question = {
     id,
     title: q.title.trim(),
@@ -376,9 +419,16 @@ export function deleteDecision(d: ProjectData, id: string): void {
   delete d.decisions[id];
 }
 
+export interface NewCheckOption {
+  id?: string;
+  text: string;
+  means?: 'works' | 'broken';
+}
+
 export interface NewCheckList {
   title: string;
-  items: string[];
+  /** A text, or a text with answers of its own to pick from (1.0.2). */
+  items: (string | { text: string; options?: NewCheckOption[] })[];
   createdBy: string;
   task?: string | null;
   session?: string | null;
@@ -394,28 +444,54 @@ export function addCheckList(d: ProjectData, x: NewCheckList, at = new Date().to
     task: x.task ?? null,
     session: x.session ?? null,
     items: x.items
-      .map((text) => text.trim())
-      .filter(Boolean)
-      .map((text, i) => ({ id: String(i + 1), text, status: 'pending' as const, note: '', at: null })),
+      .map((item) => (typeof item === 'string' ? { text: item } : item))
+      .map(({ text, options }: { text: string; options?: NewCheckOption[] }) => ({ text: text.trim(), options }))
+      .filter((item) => item.text)
+      .map(({ text, options }, i) => ({
+        id: String(i + 1),
+        text,
+        ...(options?.length
+          ? {
+              options: options.map((o, k) => ({
+                id: o.id?.trim() || optionId(k),
+                text: o.text.trim(),
+                ...(o.means ? { means: o.means } : {}),
+              })),
+              answer: null,
+            }
+          : {}),
+        status: 'pending' as const,
+        note: '',
+        at: null,
+      })),
   };
   d.checks[id] = list as unknown as JsonObject;
   return id;
 }
 
-/** The owner tried a point in the game: works, broken or skipped, with a note. */
+/**
+ * The owner tried a point in the game: works, broken or skipped, with a note. `answer` (1.0.2) is one of the
+ * agent's own options and sets the status by what it means; null takes the answer back.
+ */
 export function setCheckPoint(
   d: ProjectData,
   list: string,
   item: string,
-  patch: { status?: CheckStatus; note?: string },
+  patch: { status?: Exclude<CheckStatus, 'answered'>; answer?: string | null; note?: string },
   at = new Date().toISOString(),
 ): void {
   const l = editable(d, 'checks', list, asCheckList);
   const x = l?.items.find((i) => i.id === item);
   if (!x) return;
-  if (patch.status !== undefined) {
+  if (patch.answer !== undefined) {
+    const picked = x.options?.find((o) => o.id === patch.answer);
+    x.answer = picked?.id ?? null;
+    x.status = picked ? (picked.means ?? 'answered') : 'pending';
+    x.at = picked ? at : null;
+  } else if (patch.status !== undefined) {
     x.status = patch.status;
     x.at = patch.status === 'pending' ? null : at;
+    if (x.answer !== undefined) x.answer = null;
   }
   if (patch.note !== undefined) x.note = patch.note;
 }

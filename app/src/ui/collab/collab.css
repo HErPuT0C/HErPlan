@@ -153,21 +153,36 @@
 }
 .collab-point {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas: 'text answers skip' 'note note note';
   gap: var(--space-1) var(--space-2);
   align-items: center;
 }
+/* Answers of the agent's own may be long: a row of their own under the text. */
+.collab-point.has-options {
+  grid-template-areas: 'text text skip' 'answers answers answers' 'note note note';
+}
 .collab-point-text {
+  grid-area: text;
   white-space: pre-wrap;
 }
+.collab-point-skip {
+  grid-area: skip;
+  align-self: start;
+}
 .collab-point-buttons {
+  grid-area: answers;
   display: flex;
   align-items: center;
   gap: var(--space-1);
   flex-wrap: wrap;
 }
+.collab-point-buttons .chip {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .collab-point-note {
-  grid-column: 1 / -1;
+  grid-area: note;
   font-size: var(--fs-sm);
 }
 .collab-point.is-works .collab-point-text {
@@ -188,15 +203,16 @@
   background: var(--danger);
   color: var(--on-accent);
 }
-.collab-status-skipped[aria-pressed='true'] {
-  background: var(--surface-3);
+.collab-status-answered[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 @media (max-width: 640px) {
   .collab {
     padding: var(--space-3) var(--space-3) 0;
   }
   .collab-point {
-    grid-template-columns: 1fr;
+    grid-template-areas: 'text text skip' 'answers answers answers' 'note note note';
   }
 }
 .collab-links .chip {

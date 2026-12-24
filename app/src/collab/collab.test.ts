@@ -13,6 +13,7 @@ import {
   addDecision,
   addQuestion,
   answerQuestion,
+  asCheckList,
   asQuestion,
   decisionsAbout,
   listQuestions,
@@ -21,6 +22,7 @@ import {
   reopenQuestion,
   setCheckPoint,
   supersededBy,
+  type CheckList,
 } from './model';
 
 const DOC = '# Бой {#top}\n\nОД: {{cfg.ap_regen}} за такт.\n\n## Броня {#arm01}\n\nСнижает урон.\n';
@@ -122,6 +124,73 @@ describe('what to check in the game (1.0, 7.3)', () => {
     });
     setCheckPoint(d, id, '1', { status: 'pending' });
     expect((d.checks[id] as { items: unknown[] }).items[0]).toMatchObject({ id: '1', status: 'pending', at: null });
+  });
+
+  it("a point may have the agent's own answers; what an answer means sets the status (1.0.2)", () => {
+    const d = project();
+    const id = addCheckList(d, {
+      title: 'Бой',
+      items: [
+        {
+          text: 'Скорость',
+          options: [{ text: 'Медленно' }, { text: 'В самый раз', means: 'works' }, { text: 'Быстро' }],
+        },
+        { text: 'Звук', options: [{ id: 'no', text: 'Нет звука', means: 'broken' }] },
+        { text: 'Блок', options: [] },
+        'Уворот',
+      ],
+      createdBy: 'claude',
+    });
+    const points = () => (d.checks[id] as unknown as CheckList).items;
+    expect(points()[0]).toEqual({
+      id: '1',
+      text: 'Скорость',
+      options: [
+        { id: 'a', text: 'Медленно' },
+        { id: 'b', text: 'В самый раз', means: 'works' },
+        { id: 'c', text: 'Быстро' },
+      ],
+      answer: null,
+      status: 'pending',
+      note: '',
+      at: null,
+    });
+    // Without answers of its own a point is written as before.
+    expect(points()[2]).toEqual({ id: '3', text: 'Блок', status: 'pending', note: '', at: null });
+    const at = '2026-12-24T10:00:00Z';
+    setCheckPoint(d, id, '1', { answer: 'c' }, at);
+    expect(points()[0]).toMatchObject({ answer: 'c', status: 'answered', at });
+    setCheckPoint(d, id, '1', { answer: 'b' }, at);
+    expect(points()[0]).toMatchObject({ answer: 'b', status: 'works', at });
+    setCheckPoint(d, id, '2', { answer: 'no' }, at);
+    expect(points()[1]).toMatchObject({ answer: 'no', status: 'broken' });
+    expect(pendingChecks(d)).toBe(2);
+    // Skipped with the cross: the answer goes; back again, the point waits.
+    setCheckPoint(d, id, '2', { status: 'skipped' }, at);
+    expect(points()[1]).toMatchObject({ answer: null, status: 'skipped', at });
+    setCheckPoint(d, id, '1', { answer: null }, at);
+    expect(points()[0]).toMatchObject({ answer: null, status: 'pending', at: null });
+    setCheckPoint(d, id, '1', { answer: 'zzz' }, at);
+    expect(points()[0]).toMatchObject({ answer: null, status: 'pending' });
+  });
+
+  it('reads answers as an agent may write them in the file', () => {
+    const list = asCheckList({
+      id: 'c1',
+      items: [
+        { id: '1', text: 'Скорость', options: ['Медленно', ' ', 5, { text: 'Быстро', means: 'maybe', color: 'red' }] },
+        { id: '2', text: 'Звук', options: 'да', answer: 7, status: 'works' },
+        { id: '3', text: 'Блок', options: [{ id: 'x', text: 'Да' }], answer: 'gone', status: 'answered' },
+        { id: '4', text: 'Уворот', status: 'broken' },
+      ],
+    } as unknown as JsonObject)!;
+    expect(list.items[0].options).toEqual([
+      { id: 'a', text: 'Медленно' },
+      { id: 'b', text: 'Быстро', color: 'red' },
+    ]);
+    expect(list.items[1]).toMatchObject({ options: [], answer: null, status: 'works' });
+    expect(list.items[2].status).toBe('pending');
+    expect(list.items[3]).toEqual({ id: '4', text: 'Уворот', status: 'broken', note: '', at: null });
   });
 });
 
