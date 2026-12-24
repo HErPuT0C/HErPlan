@@ -249,14 +249,20 @@ fn an_agent_asks_a_question_and_leaves_a_list_to_check() {
     assert_eq!(open.as_array().unwrap().len(), 1);
     let (failed, checks) = mcp.tool(
         "create_checks",
-        json!({ "title": "Бой", "items": ["Ударить", "Заблокировать"], "author": "claude" }),
+        json!({ "title": "Бой", "items": [
+            { "text": "Ударить", "options": ["Медленно", { "text": "В самый раз", "means": "works" }] },
+            "Заблокировать"
+        ], "author": "claude" }),
     );
     assert!(!failed, "{checks}");
     let list: Value = serde_json::from_str(
         &fs::read_to_string(p.join(checks["path"].as_str().unwrap())).unwrap(),
     )
     .unwrap();
+    assert_eq!(list["items"][0]["options"][1]["id"], "b");
+    assert_eq!(list["items"][0]["options"][1]["means"], "works");
     assert_eq!(list["items"][1]["status"], "pending");
+    assert!(list["items"][1].get("options").is_none());
     let (_, pending) = mcp.tool("checks", json!({}));
     assert_eq!(pending[0]["counts"]["pending"], 2);
     // A question is not an edit of the owner's files: nothing is marked "changed outside".

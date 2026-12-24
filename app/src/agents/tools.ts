@@ -45,13 +45,16 @@ import {
   asCheckList,
   asLinks,
   asQuestion,
+  CHECK_STATUSES,
   COLLAB_LINK_KINDS,
   listCheckLists,
   listDecisions,
   listQuestions,
+  optionId,
   pendingIn,
   supersededBy,
   type CollabLink,
+  type NewCheckOption,
 } from '../collab/model';
 
 export class ToolError extends Error {
@@ -118,6 +121,15 @@ const taskFields = {
 };
 const author = { type: 'string', description: 'Кто правит: имя агента (например, claude). Попадёт в updated-by.' };
 const baseRev = { type: 'string', description: '`rev` из последнего чтения этого объекта.' };
+const checkOptions = (description: string): Schema => ({
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { id: str, text: str, means: { type: 'string', enum: ['works', 'broken'] } },
+    required: ['text'],
+  },
+  description,
+});
 const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   properties,
@@ -305,11 +317,26 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_checks',
     description:
-      'Список «что проверить в игре» в конце задачи: владелец отметит пункты «работает», «сломано» или «пропустить». С task список привязывается к задаче.',
+      'Список «что проверить в игре» в конце задачи: владелец отвечает на каждый пункт кликом. Без options — «работает» или «сломано»; если этого мало («слишком быстро», «в самый раз», «слишком медленно»), дайте свои варианты. Ненужный пункт владелец пропустит сам. С task список привязывается к задаче.',
     inputSchema: obj(
       {
         title: str,
-        items: { type: 'array', items: str, description: 'Пункты: что сделать в игре и что должно получиться.' },
+        items: {
+          type: 'array',
+          items: {
+            anyOf: [
+              str,
+              obj({ text: str, options: checkOptions('Варианты ответа этого пункта; [] — «работает» и «сломано».') }, [
+                'text',
+              ]),
+            ],
+          },
+          description:
+            'Пункты: что сделать в игре и что должно получиться. Строка или {text, options} — пункт со своими вариантами ответа.',
+        },
+        options: checkOptions(
+          'Варианты ответа для всех пунктов без своих options: [{id?, text, means?}]; id по умолчанию a, b, c… means: works — вариант значит «всё в порядке», broken — «сломано», без means — ни то ни другое.',
+        ),
         task: { type: 'string', description: 'id задачи.' },
         session: { type: 'string', description: 'Ветка или сессия агента.' },
         author,
@@ -320,7 +347,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'checks',
     description:
-      'Списки «что проверить» и что владелец отметил: status pending (есть непроверенное, по умолчанию), broken (есть сломанное) или all.',
+      'Списки «что проверить» и что владелец ответил: status pending (есть непроверенное, по умолчанию), broken (есть сломанное) или all. У пункта status — pending, works, broken, answered (выбран ваш вариант без means), skipped (пропущен); answer — id выбранного варианта из options; note — заметка владельца.',
     inputSchema: obj({ status: { type: 'string', enum: ['pending', 'broken', 'all'] }, task: str }),
   },
   {
@@ -434,6 +461,43 @@ function linksOf(value: unknown): CollabLink[] {
   if (out.length !== value.length)
     throw new ToolError('bad_args', `links: kind — одно из ${COLLAB_LINK_KINDS.join(', ')}, id — строка.`);
   return out;
+}
+
+/** Options of a question or of a point to check: texts, or {id?, text}; no id may repeat. */
+function optionsOf(value: unknown): (Args & { id?: string; text: string })[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new ToolError('bad_args', 'options — список вариантов.');
+  const options = value.map((o) => {
+    const raw = (typeof o === 'string' ? { text: o } : o) as Args | null;
+    if (!raw || typeof raw !== 'object' || typeof raw.text !== 'string' || !raw.text.trim())
+      throw new ToolError('bad_args', 'Вариант — {id?, text}.');
+    return { ...raw, id: typeof raw.id === 'string' ? raw.id.trim() : undefined, text: raw.text };
+  });
+  const given = options.map((o, i) => o.id || optionId(i));
+  const twice = given.find((x, i) => given.indexOf(x) !== i);
+  if (twice) throw new ToolError('bad_args', `Вариант «${twice}» повторяется.`);
+  return options;
+}
+
+/** Answers of the agent's own to a point to check (1.0.2). */
+function checkOptionsOf(value: unknown): NewCheckOption[] {
+  return optionsOf(value).map(({ id, text, means }) => {
+    if (means !== undefined && means !== null && means !== 'works' && means !== 'broken')
+      throw new ToolError('bad_args', 'means варианта — works, broken или ничего.');
+    return { id, text, ...(means ? { means } : {}) };
+  });
+}
+
+/** Points to check: texts, or {text, options}; `common` are the options of those without their own. */
+function checkItemsOf(value: unknown, common: NewCheckOption[]): { text: string; options: NewCheckOption[] }[] {
+  if (!Array.isArray(value) || !value.length)
+    throw new ToolError('bad_args', 'items — непустой список: строки или {text, options}.');
+  return value.map((x) => {
+    const raw = (typeof x === 'string' ? { text: x } : x) as Args | null;
+    if (!raw || typeof raw !== 'object' || typeof raw.text !== 'string')
+      throw new ToolError('bad_args', 'Пункт — строка или {text, options}.');
+    return { text: raw.text, options: raw.options === undefined ? common : checkOptionsOf(raw.options) };
+  });
 }
 
 function taskLinksOf(value: unknown): TaskLink[] {
@@ -742,23 +806,8 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
 
     case 'ask': {
       const who = authorOf(args);
-      const rawOptions = args.options ?? [];
-      if (!Array.isArray(rawOptions)) throw new ToolError('bad_args', 'options — список вариантов.');
-      const options = rawOptions.map((o) =>
-        typeof o === 'string'
-          ? { text: o }
-          : o && typeof o === 'object' && typeof (o as Args).text === 'string'
-            ? {
-                text: (o as Args).text as string,
-                ...(typeof (o as Args).id === 'string' ? { id: (o as Args).id as string } : {}),
-              }
-            : (() => {
-                throw new ToolError('bad_args', 'Вариант — {id?, text}.');
-              })(),
-      );
-      const given = options.map((o, i) => ('id' in o && o.id ? o.id : String.fromCharCode(97 + i)));
-      const twice = given.find((x, i) => given.indexOf(x) !== i);
-      if (twice) throw new ToolError('bad_args', `Вариант «${twice}» повторяется.`);
+      const options = optionsOf(args.options);
+      const given = options.map((o, i) => o.id || optionId(i));
       const recommended = opt(args, 'recommended');
       if (recommended && !given.includes(recommended))
         throw new ToolError('bad_args', `recommended — id одного из вариантов: ${given.join(', ')}.`);
@@ -771,7 +820,7 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
           {
             title,
             body: opt(args, 'body') ?? '',
-            options,
+            options: options.map(({ id: own, text }) => ({ id: own, text })),
             recommended,
             links: about,
             askedBy: who,
@@ -840,8 +889,7 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
 
     case 'create_checks': {
       const who = authorOf(args);
-      if (!Array.isArray(args.items) || !args.items.length || args.items.some((x) => typeof x !== 'string'))
-        throw new ToolError('bad_args', 'items — непустой список строк.');
+      const items = checkItemsOf(args.items, checkOptionsOf(args.options));
       const taskId = opt(args, 'task');
       const found = taskId ? findTask(data, taskId) : null;
       if (taskId && (!found || found.trashed)) throw new ToolError('not_found', `Задачи «${taskId}» нет.`);
@@ -853,7 +901,7 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
           d,
           {
             title,
-            items: args.items as string[],
+            items,
             createdBy: who,
             task: taskId,
             session: opt(args, 'session'),
@@ -888,12 +936,7 @@ export function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResul
           .map((l) => ({
             ...l,
             path: `data/checks/${l.id}.json`,
-            counts: Object.fromEntries(
-              (['pending', 'works', 'broken', 'skipped'] as const).map((s) => [
-                s,
-                l.items.filter((x) => x.status === s).length,
-              ]),
-            ),
+            counts: Object.fromEntries(CHECK_STATUSES.map((s) => [s, l.items.filter((x) => x.status === s).length])),
           })),
       );
     }

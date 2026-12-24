@@ -200,6 +200,37 @@ test('an agent asks, the owner answers with a click, the decision marks the sect
     { text: 'Надеть шлем', status: 'works' },
     { text: 'Получить удар', status: 'broken', note: 'урон не меняется' },
   ]);
+
+  // The agent's own answers instead of the two (1.0.2), and the cross in the corner to skip a point.
+  const tuned = await agent(page, 'create_checks', {
+    title: 'Скорость боя',
+    items: [
+      { text: 'Удар мечом', options: ['Медленно', { text: 'В самый раз', means: 'works' }, 'Быстро'] },
+      'Перекат',
+    ],
+    author: 'claude',
+  });
+  expect(tuned.ok).toBe(true);
+  const speed = page.getByRole('article', { name: 'Скорость боя' });
+  const hit = speed.getByRole('listitem').filter({ hasText: 'Удар мечом' });
+  const roll = speed.getByRole('listitem').filter({ hasText: 'Перекат' });
+  await expect(hit.getByRole('group').getByRole('button')).toHaveText(['Медленно', 'В самый раз', 'Быстро']);
+  await expect(roll.getByRole('group').getByRole('button')).toHaveText(['Работает', 'Сломано']);
+  await hit.getByRole('button', { name: 'Быстро' }).click();
+  await expect(hit.getByRole('button', { name: 'Быстро' })).toHaveAttribute('aria-pressed', 'true');
+  await roll.getByRole('button', { name: 'Пропустить пункт' }).click();
+  await expect(roll.getByRole('group')).toHaveCount(0);
+  await expect(speed).toContainText('проверено 2 из 2');
+  await roll.getByRole('button', { name: 'Вернуть пункт' }).click();
+  await expect(speed).toContainText('проверено 1 из 2');
+  await roll.getByRole('button', { name: 'Пропустить пункт' }).click();
+  const seen = await agent(page, 'checks', { status: 'all' });
+  expect(
+    (seen.result as unknown as { title: string; items: unknown[] }[]).find((l) => l.title === 'Скорость боя'),
+  ).toMatchObject({
+    counts: { answered: 1, skipped: 1, pending: 0 },
+    items: [{ status: 'answered', answer: 'c' }, { status: 'skipped' }],
+  });
   // Nothing of this is marked "changed outside".
   await expect(page.getByRole('button', { name: /Изменено снаружи/ })).toHaveCount(0);
   expect(errors).toEqual([]);

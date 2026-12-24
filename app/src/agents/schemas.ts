@@ -2,6 +2,7 @@
 // HErPlan needs to open a file as meant; every object may carry more fields (they are kept as they were).
 
 import { NODE_COLORS } from '../canvas/model';
+import { CHECK_STATUSES } from '../collab/model';
 import type { FileText } from '../platform/types';
 
 export const SCHEMA_DIR = '.herplan/schema';
@@ -246,7 +247,26 @@ export function schemas(app: string): Record<string, unknown> {
               {
                 id: str,
                 text: str,
-                status: { enum: ['pending', 'works', 'broken', 'skipped'] },
+                options: {
+                  type: 'array',
+                  items: open(
+                    {
+                      id: str,
+                      text: str,
+                      means: {
+                        enum: ['works', 'broken'],
+                        description: 'Что значит вариант: «работает» или «сломано»; без поля — ни то ни другое',
+                      },
+                    },
+                    ['id', 'text'],
+                  ),
+                  description: 'Свои варианты ответа (с 1.0.2); нет или пусто — «работает» и «сломано»',
+                },
+                answer: { ...maybe(str), description: 'id выбранного варианта из options' },
+                status: {
+                  enum: [...CHECK_STATUSES],
+                  description: 'answered — выбран вариант из options без means; skipped — владелец пропустил пункт',
+                },
                 note: str,
                 at: maybe(when),
               },
