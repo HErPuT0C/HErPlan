@@ -192,7 +192,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release upload $env:TAG (Get-ChildItem dist-installer/*.exe, dist-installer/*.zip) --clobber --repo $env:GITHUB_REPOSITORY
-          $notes = gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body
+          # PowerShell gives the output as a list of lines; joined to a string as it is, it becomes one line.
+          $notes = (gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body) -join "`n"
           $howto = "Установка: скачайте HErPlan-…-setup.exe ниже и запустите. Без установки: HErPlan-…-portable.zip — распакуйте и запустите HErPlan.exe, данные и проекты хранятся рядом с программой (подробности — в portable.txt). Если Windows покажет «Windows защитил ваш компьютер»: «Подробнее» → «Выполнить в любом случае». Архивы Source code — исходный код, для установки они не нужны."
           if (-not ($notes -like "*setup.exe*")) {
             Set-Content -Path notes.md -Value ($howto + "`n`n" + $notes) -Encoding utf8
